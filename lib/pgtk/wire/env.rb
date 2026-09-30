@@ -37,7 +37,7 @@ class Pgtk::Wire::Env
   def connection
     uri = URI(@value)
     Pgtk::Wire::Direct.new(
-      host: URI.decode_uri_component(uri.host),
+      host: URI.decode_uri_component(uri.hostname),
       port: uri.port || 5432,
       dbname: URI.decode_uri_component(uri.path.delete_prefix('/')),
       user: uri.user && URI.decode_uri_component(uri.user),
