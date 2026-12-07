@@ -26,6 +26,30 @@ class TestSpy < Pgtk::Test
     assert_operator(events.last.last, :>=, 0.01)
   end
 
+  def test_failed_query
+    pool = Object.new
+    failure = IOError.new('unavailable')
+    pool.define_singleton_method(:exec) { |*| raise(failure) }
+    seen = []
+    spy =
+      Pgtk::Spy.new(pool) do |sql, duration|
+        seen << [sql, duration]
+        raise(RuntimeError, 'observer failed')
+      end
+    assert_same(failure, assert_raises(IOError) { spy.exec('SELECT 1') })
+    assert_equal(1, seen.size)
+    assert_equal('SELECT 1', seen.fetch(0).first)
+    assert_operator(seen.fetch(0).last, :>=, 0)
+  end
+
+  def test_observer_error
+    pool = Object.new
+    pool.define_singleton_method(:exec) { |*| :rows }
+    failure = IOError.new('observer unavailable')
+    spy = Pgtk::Spy.new(pool) { raise(failure) }
+    assert_same(failure, assert_raises(IOError) { spy.exec('SELECT 1') })
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(
