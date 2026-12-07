@@ -12,6 +12,20 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestSpy < Pgtk::Test
+  def test_query_duration
+    events = []
+    pool = Object.new
+    pool.define_singleton_method(:exec) do |sql, params|
+      sleep(0.02)
+      events << [sql, params]
+      :rows
+    end
+    assert_equal(:rows, Pgtk::Spy.new(pool) { |sql, duration| events << [sql, duration] }.exec(['SELECT', '$1'], [42]))
+    assert_equal([['SELECT', '$1'], [42]], events.first)
+    assert_equal('SELECT $1', events.last.first)
+    assert_operator(events.last.last, :>=, 0.01)
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(
