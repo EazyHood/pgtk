@@ -67,7 +67,7 @@ class TestPool < Pgtk::Test
     end
   end
 
-  def test_passes_result_format_without_parameters
+  def test_result_format
     calls = []
     conn = Object.new
     conn.define_singleton_method(:exec) do |sql|
@@ -78,8 +78,11 @@ class TestPool < Pgtk::Test
       calls << [:exec_params, sql, args, result]
       []
     end
-    Pgtk::Pool::Txn.new(conn, Loog::NULL).exec('SELECT 1', [], 1)
-    assert_equal([[:exec_params, 'SELECT 1', [], 1]], calls)
+    txn = Pgtk::Pool::Txn.new(conn, Loog::NULL)
+    txn.exec('SELECT 1', [], 1)
+    txn.exec('SELECT 2')
+    txn.exec('SELECT $1', [3])
+    assert_equal([[:exec_params, 'SELECT 1', [], 1], [:exec, 'SELECT 2'], [:exec_params, 'SELECT $1', [3], 0]], calls)
   end
 
   def test_logs_pgsql_errors_to_logger
