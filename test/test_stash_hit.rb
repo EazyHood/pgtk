@@ -31,12 +31,48 @@ class TestStashHit < Pgtk::Test
       report = nil
       record = stash.method(:bump)
       inspect =
-        lambda do |query, key|
+        lambda do |*args|
           report = stash.dump
-          record.call(query, key)
+          record.call(*args)
         end
       stash.stub(:bump, inspect) { stash.exec('SELECT count(*) FROM book') }
       assert_includes(report, 'SELECT count(*) FROM book')
+    end
+  end
+
+  def test_preserves_replacement_statistics
+    fake_pool do |pool|
+      data = { queries: {}, tables: {} }
+      entrance = Concurrent::ReentrantReadWriteLock.new
+      stash = Pgtk::Stash.new(pool, stash: data, entrance:)
+      query = 'SELECT count(*) FROM book'
+      original = stash.exec(query)
+      lock = entrance.method(:with_write_lock)
+      replacement = nil
+      replacing = false
+      replace =
+        lambda do |&operation|
+          unless replacing
+            replacing = true
+            lock.call { stash.__send__(:evict, query) }
+            replacement = stash.exec(query)
+          end
+          lock.call(&operation)
+        end
+      entrance.stub(:with_write_lock, replace) { assert_same(original, stash.exec(query)) }
+      refute_same(original, replacement)
+      assert_equal(1, data[:queries][query][''][:popularity])
+    end
+  end
+
+  def test_reads_legacy_statistics
+    fake_pool do |pool|
+      query = 'SELECT count(*) FROM book'
+      entry = { ret: pool.exec(query), params: [], result: 0, used: Time.now, stale: Time.now }
+      stash = Pgtk::Stash.new(pool, stash: { queries: { query => { '' => entry } }, tables: { 'book' => [query] } })
+      assert_includes(stash.dump, query)
+      assert_equal([query], stash.__send__(:ranked))
+      refute(entry.key?(:popularity))
     end
   end
 end

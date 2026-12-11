@@ -145,7 +145,7 @@ class Pgtk::Stash
       {
         q: q.dup,
         c: kk.values.count,
-        p: kk.values.sum { |vv| vv[:popularity] },
+        p: kk.values.sum { |vv| vv[:popularity] || 0 },
         s: kk.values.count { |vv| vv[:stale] },
         u: kk.values.map { |vv| vv[:used] }.max || Time.now
       }
@@ -252,15 +252,16 @@ class Pgtk::Stash
 
   def select(pure, params, result)
     key = params.join(SEPARATOR)
-    ret = @stash.dig(:queries, pure, key, :ret)
-    if ret.nil? || @stash.dig(:queries, pure, key, :stale)
+    entry = @stash.dig(:queries, pure, key)
+    ret = entry&.dig(:ret)
+    if ret.nil? || entry[:stale]
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
-      cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
+      entry = (cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() '))
     end
-    bump(pure, key) if @stash.dig(:queries, pure, key)
+    bump(pure, key, entry) if entry
     ret
   end
 
@@ -286,10 +287,9 @@ class Pgtk::Stash
     end
   end
 
-  def bump(pure, key)
+  def bump(pure, key, entry)
     @entrance.with_write_lock do
-      entry = @stash.dig(:queries, pure, key)
-      next unless entry
+      next unless @stash.dig(:queries, pure, key).equal?(entry)
       entry[:popularity] = (entry[:popularity] || 0) + 1
       entry[:used] = Time.now
     end
@@ -383,7 +383,7 @@ class Pgtk::Stash
     qq =
       @entrance.with_write_lock do
         @stash[:queries]
-          .map { |k, v| [k, v.values.sum { |vv| vv[:popularity] }, v.values.any? { |vv| vv[:stale] }] }
+          .map { |k, v| [k, v.values.sum { |vv| vv[:popularity] || 0 }, v.values.any? { |vv| vv[:stale] }] }
       end
     qq.select { _1[2] }.sort_by { -_1[1] }.map { _1[0] }
   end
