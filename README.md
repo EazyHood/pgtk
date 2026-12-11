@@ -95,6 +95,14 @@ pgsql:
   password: ...
 ```
 
+To run migrations from a PostgreSQL connection URL, omit `t.yaml` and
+set `DATABASE_URL` before invoking `bundle exec rake liquibase`.
+Use `postgres://user:password@host:port/database` and percent-encode reserved
+characters in credentials. The task uses the same database for the schema dump.
+It accepts the connection options `sslmode`, `connect_timeout`,
+`application_name`, and `options`. An explicitly configured YAML still takes
+precedence when the environment variable is present.
+
 You should create that `liquibase/master.xml` file in your repository,
 and a number of other XML files with Liquibase changes. This
 [example](https://github.com/zold-io/wts.zold.io/tree/master/liquibase)
