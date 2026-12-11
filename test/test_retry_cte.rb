@@ -70,4 +70,25 @@ class TestRetryCte < Pgtk::Test
       assert_equal([{ 'title' => 'only once' }], pool.exec('SELECT title FROM book'))
     end
   end
+
+  def test_preserves_indirect_sequence_advances
+    fake_pool do |pool|
+      pool.exec('CREATE SEQUENCE ticket')
+      pool.exec("CREATE VIEW issued AS SELECT nextval('ticket') AS number")
+      sql = 'WITH tickets AS (SELECT number FROM issued) SELECT number FROM tickets'
+      calls = []
+      assert_raises(PG::ConnectionBad) { interrupted(pool, calls).exec(sql) }
+      assert_equal([sql], calls)
+      assert_equal([{ 'last_value' => '1' }], pool.exec('SELECT last_value FROM ticket'))
+    end
+  end
+
+  def test_propagates_permanent_statement_errors
+    fake_pool do |pool|
+      calls = []
+      sql = 'WITH numbers AS (SELECT 1 AS n) SELECT n / 0 FROM numbers'
+      assert_raises(PG::DivisionByZero) { interrupted(pool, calls).exec(sql) }
+      assert_equal([sql], calls)
+    end
+  end
 end
