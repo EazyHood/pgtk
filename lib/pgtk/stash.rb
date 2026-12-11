@@ -122,7 +122,7 @@ class Pgtk::Stash
   def exec(query, params = [], result = 0)
     sql = query.is_a?(Array) ? query.join(' ') : query
     targets = TruncateTables.names(sql)
-    return modify(sql, params, result, targets) if targets
+    return modify(sql, params, result, targets + sql.scan(ALTS_RE).flatten) if targets
     pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)

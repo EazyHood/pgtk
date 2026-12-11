@@ -11,25 +11,54 @@ module Pgtk::Stash::TruncateTables
   private_constant :IDENT
 
   def self.names(sql)
-    return unless %r{\A\s*(?:TRUNCATE\b|--|/\*)}i.match?(sql)
+    return unless /\bTRUNCATE\b/i.match?(sql)
     scan = StringScanner.new(sql)
-    space(scan)
-    return unless scan.skip(/TRUNCATE\b/i)
-    space(scan)
-    scan.skip(/TABLE\b/i)
-    targets = []
+    targets = nil
     loop do
       space(scan)
-      scan.skip(/ONLY\b/i)
+      if scan.skip(/TRUNCATE\b/i)
+        targets ||= []
+        list(scan, targets)
+      end
+      break unless separator?(scan)
+    end
+    targets
+  end
+
+  def self.list(scan, targets)
+    space(scan)
+    scan.skip(/TABLE\b/i)
+    loop do
       space(scan)
+      bracket = scan.skip(/ONLY\b/i) && space(scan) && scan.skip(/\(/)
+      space(scan) if bracket
       name = relation(scan)
       break unless name
       targets << name
+      scan.skip(/\)/) if bracket
       scan.skip(/\*/)
       space(scan)
       break unless scan.skip(/,/)
     end
-    targets
+  end
+
+  # Locate a statement terminator outside PostgreSQL literals and comments.
+  def self.separator?(scan)
+    while scan.scan_until(%r{;|--|/\*|\b[eE]'|'|"|\$(?:[[:alpha:]_][[:alnum:]_]*)?\$})
+      token = scan.matched
+      case token
+      when ';' then return true
+      when '--', '/*'
+        scan.pos -= token.bytesize
+        space(scan)
+      when "'" then scan.skip(/(?:''|[^'])*'/m)
+      when '"' then scan.skip(/(?:""|[^"])*"/m)
+      when "E'", "e'" then scan.skip(/(?:''|\\.|[^'\\])*'/m)
+      else
+        return false unless scan.scan_until(Regexp.new(Regexp.escape(token)))
+      end
+    end
+    false
   end
 
   def self.relation(scan)
@@ -55,5 +84,5 @@ module Pgtk::Stash::TruncateTables
     end
   end
 
-  private_class_method :relation, :space
+  private_class_method :list, :relation, :separator?, :space
 end

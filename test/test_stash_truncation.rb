@@ -58,4 +58,24 @@ class TestStashTruncation < Pgtk::Test
       assert_same(rows, stash.exec(query))
     end
   end
+
+  def test_tracks_parenthesized_targets
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('before')")
+      pool.exec('CREATE TABLE shelf (id INT)')
+      pool.exec('INSERT INTO shelf VALUES (1)')
+      stash = Pgtk::Stash.new(pool)
+      books = 'SELECT title FROM book'
+      shelves = 'SELECT id FROM shelf'
+      assert_equal([{ 'title' => 'before' }], stash.exec(books))
+      assert_equal([{ 'id' => '1' }], stash.exec(shelves))
+      stash.exec("TRUNCATE shelf; UPDATE book SET title = 'updated'")
+      assert_equal([{ 'title' => 'updated' }], stash.exec(books))
+      stash.exec('INSERT INTO shelf VALUES (2)')
+      refute_empty(stash.exec(shelves))
+      stash.exec('TRUNCATE shelf; SELECT $tag$; TRUNCATE other;$tag$; TRUNCATE ONLY(shelf), ONLY ( public.book )')
+      assert_empty(stash.exec(books))
+      assert_empty(stash.exec(shelves))
+    end
+  end
 end
