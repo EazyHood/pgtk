@@ -104,23 +104,27 @@ class Pgtk::Pool
   # open at the same time. For example, Heroku free PostgreSQL database
   # allows only one connection open.
   def start!
-    @lock.synchronize do
-      return if @started
-      @max.times do
-        @pool.push(@wire.connection)
-      end
-      (2 * @max).times do
-        connect { |c| c.exec('SELECT 1') }
-      rescue StandardError => e
-        @log.warn("Pool warm-up query failed, slot will be retried: #{e.message.strip}")
-      end
-      @max.times do
-        connect { |c| c.exec('SELECT 1') }
-      end
-      @started = true
-      @log.debug("PostgreSQL pool started with #{@max} connections")
-    end
+    @lock.synchronize { warmup! }
   end
+
+  def warmup!
+    return if @started
+    @max.times do
+      @pool.push(@wire.connection)
+    end
+    (2 * @max).times do
+      connect { |c| c.exec('SELECT 1') }
+    rescue StandardError => e
+      @log.warn("Pool warm-up query failed, slot will be retried: #{e.message.strip}")
+    end
+    @max.times do
+      connect { |c| c.exec('SELECT 1') }
+    end
+    @started = true
+    @log.debug("PostgreSQL pool started with #{@max} connections")
+  end
+
+  private :warmup!
 
   # Make a query and return the result as an array of hashes. For example,
   # in order to fetch the list of all books belonging to the user:
