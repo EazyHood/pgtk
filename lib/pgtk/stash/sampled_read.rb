@@ -15,12 +15,12 @@ module Pgtk::Stash::SampledRead
   SAMPLE = /(?<![[:alnum:]_$])tablesample\s+#{NAME}(?:\s*\.\s*#{NAME})?\s*\(/i
   READ = /\A\s*(?:\(\s*)*(?:select|with|table|values)\b/i
   WRITE_CTE = /(?<![[:alnum:]_$])as\s*(?:(?:not\s+)?materialized\s*)?\(\s*(?:insert|delete|update|merge)\b/i
-  RELATION = /#{NAME}(?:\s*\.\s*#{NAME}){0,2}/
-  UPDATE = /update\s+(?:only\s+)?#{RELATION}(?:\s*\*)?\s+(?:(?:as\s+)?#{NAME}\s+)?set\b/i
-  WRITE_TAIL = /\)\s*(?:#{UPDATE}|delete\s+from\b|(?:insert|merge)\s+into\b)/i
+  GROUP = /(?<group>\((?:[^()]++|\g<group>)*\))/
+  BODY = /(?<![[:alnum:]_$])as\s*(?:(?:not\s+)?materialized\s*)?@/i
+  OPTIONS = /\A\s*(?:search\s+.*?\s+set\s+#{NAME}\s*)?(?:cycle\s+.*?\s+using\s+#{NAME}\s*)?/im
   INTO = /(?<![[:alnum:]_$])into\s+[[:alpha:]_]/i
   LABEL = /(?<![[:alnum:]_$])as\s+into(?![[:alnum:]_$])/i
-  private_constant :HIDDEN, :NAME, :SAMPLE, :READ, :WRITE_CTE, :RELATION, :UPDATE, :WRITE_TAIL, :INTO, :LABEL
+  private_constant :HIDDEN, :NAME, :SAMPLE, :READ, :WRITE_CTE, :GROUP, :BODY, :OPTIONS, :INTO, :LABEL
 
   def self.match?(sql)
     return false unless /\btablesample\b/i.match?(sql)
@@ -37,8 +37,17 @@ module Pgtk::Stash::SampledRead
     return false unless SAMPLE.match?(words)
     words.split(';').all? do |statement|
       next true if statement.strip.empty?
-      next false if WRITE_CTE.match?(statement) || WRITE_TAIL.match?(statement)
-      READ.match?(statement) && !INTO.match?(statement.gsub(LABEL, ' '))
+      read?(statement)
     end
   end
+
+  # A leading WITH supplies a main command, which can itself be a write.
+  def self.read?(statement)
+    return false if WRITE_CTE.match?(statement) || INTO.match?(statement.gsub(LABEL, ' '))
+    query = statement.sub(/\A\s*(?:\(\s*)*/, '')
+    return READ.match?(query) unless /\Awith\b/i.match?(query)
+    tail = query.gsub(GROUP, '@').split(BODY, -1).last.sub(OPTIONS, '')
+    tail.start_with?('@') || READ.match?(tail)
+  end
+  private_class_method :read?
 end

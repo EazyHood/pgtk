@@ -63,11 +63,13 @@ class TestStashSamples < Pgtk::Test
       assert_equal(2, stash.exec(text).length)
       titles = 'SELECT title FROM book ORDER BY id'
       assert_equal(%w[first first], stash.exec(titles).map { |row| row.fetch('title') })
-      query = [
-        'WITH sampled AS (SELECT id FROM book TABLESAMPLE SYSTEM(100))',
-        "UPDATE book SET title = 'fresh' WHERE id IN (SELECT id FROM sampled)"
-      ]
-      stash.exec(query)
+      stash.exec(
+        [
+          'WITH RECURSIVE sampled(id) AS (SELECT id FROM book TABLESAMPLE SYSTEM(100)',
+          'UNION ALL SELECT id FROM sampled WHERE false) SEARCH DEPTH FIRST BY id SET ordering',
+          "UPDATE book SET title = 'fresh' WHERE id IN (SELECT id FROM sampled)"
+        ]
+      )
       assert_equal(%w[fresh fresh], stash.exec(titles).map { |row| row.fetch('title') })
     end
   end
