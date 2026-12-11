@@ -85,6 +85,7 @@ class TestWire < Pgtk::Test
     fake_config do |f|
       c = YAML.load_file(f)
       c['pgsql']['application_name'] = "pgtk_#{SecureRandom.hex(4)}"
+      c['pgsql']['description'] = 'Shared configuration for a test database'
       File.write(f, YAML.dump(c))
       assert_equal(
         c['pgsql']['application_name'],
@@ -92,6 +93,12 @@ class TestWire < Pgtk::Test
           "SELECT current_setting('application_name')"
         )[0]['current_setting'],
         'extra YAML keys must reach PG.connect'
+      )
+      assert_equal(
+        'override',
+        Pgtk::Wire::Yaml.new(f, application_name: 'override').connection.exec(
+          "SELECT current_setting('application_name')"
+        )[0]['current_setting']
       )
     end
   end

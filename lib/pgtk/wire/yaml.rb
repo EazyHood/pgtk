@@ -40,7 +40,7 @@ class Pgtk::Wire::Yaml
       dbname: cfg[@node]['dbname'],
       user: cfg[@node]['user'],
       password: cfg[@node]['password'],
-      **cfg[@node].except(*%w[host port dbname user password url]).transform_keys(&:to_sym),
+      **cfg[@node].slice(*PG::Connection.conndefaults_hash.keys.map(&:to_s)).transform_keys(&:to_sym),
       **@opts
     ).connection
   end
