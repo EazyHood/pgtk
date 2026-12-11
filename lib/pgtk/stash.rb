@@ -41,12 +41,7 @@ class Pgtk::Stash
 
   SEPARATOR = ' --%*@#~($-- '
 
-  RELATION = "(?:#{IDENT}\\s*\\.\\s*)?#{IDENT}".freeze
-  DROP_TABLE = /
-    \ADROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(#{RELATION}(?:\s*,\s*#{RELATION})*)
-    (?:\s+(?:CASCADE|RESTRICT))?\s*;?\z
-  /ix
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR, :RELATION, :DROP_TABLE
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR
 
   # Initialize a new Stash with query caching.
   #
@@ -126,8 +121,8 @@ class Pgtk::Stash
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
     pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
-    if (drop = DROP_TABLE.match(pure))
-      modify(pure, params, result, drop[1].downcase.split(',').map { |name| name.split('.').last.strip })
+    if (tables = DropTables.names(pure))
+      modify(pure, params, result, tables)
     elsif MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
@@ -423,3 +418,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/drop_tables'

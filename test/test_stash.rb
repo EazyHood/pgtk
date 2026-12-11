@@ -200,11 +200,12 @@ class TestStash < Pgtk::Test
     fake_pool do |pool|
       pool.exec('CREATE TABLE obsolete_a (n int)')
       pool.exec('CREATE TABLE obsolete_b (n int)')
+      pool.exec('CREATE TABLE "old, reports" (n int)')
       stash = Pgtk::Stash.new(pool)
       reads = %w[obsolete_a obsolete_b].map { |table| "SELECT count(*) FROM #{table}" }
       reads.each { |query| stash.exec(query) }
       stash.exec('SELECT count(*) FROM book').then do |fresh|
-        stash.exec('DROP TABLE obsolete_a, public.OBSOLETE_B RESTRICT;')
+        stash.exec('DROP TABLE obsolete_a, "old, reports", public."obsolete_b" RESTRICT;')
         reads.each { |query| assert_raises(PG::UndefinedTable) { stash.exec(query) } }
         assert_same(fresh, stash.exec('SELECT count(*) FROM book'))
       end
