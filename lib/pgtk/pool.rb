@@ -80,12 +80,7 @@ class Pgtk::Pool
   #
   # @return [String] Version of PostgreSQL server
   def version
-    @version ||=
-      begin
-        conn = @pool.pop
-        @pool.push(conn)
-        conn.parameter_status('server_version').split[0]
-      end
+    @version ||= connect { |conn| conn.parameter_status('server_version').split.first }
   end
 
   # Get as much details about it as possible.
