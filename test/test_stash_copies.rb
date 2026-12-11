@@ -68,6 +68,7 @@ class TestStashCopies < Pgtk::Test
     row = stash.exec(query).first
     assert_same(row.fetch('key'), row.fetch('decoded').keys.first)
     copy = row.fetch('decoded').values.first
+    refute_same(record, copy)
     copy.parts.first.replace('edited')
     row.fetch('key').first.replace('changed')
     assert_equal(['value'], record.parts)
