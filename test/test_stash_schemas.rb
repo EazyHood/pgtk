@@ -20,6 +20,7 @@ class TestStashSchemas < Pgtk::Test
       assert_same(stash.exec(qualified), stash.exec(qualified))
       stash.exec("UPDATE book SET title = 'final'")
       assert_equal([{ 'title' => 'final' }], stash.exec(qualified))
+      assert_equal([{ 'title' => 'final' }], stash.exec('SELECT "title"FROM public.book'))
     end
   end
 
@@ -66,6 +67,7 @@ class TestStashSchemas < Pgtk::Test
       stash = Pgtk::Stash.new(pool)
       queries = [
         'SELECT ext.title FROM shelf AS s, public.book ext',
+        'SELECT ext.title FROM shelf,public.book ext',
         'SELECT ext.title FROM shelf JOIN public.book* ext ON true',
         'SELECT ext.title FROM shelf JOIN shelf other ON true, public.book ext'
       ]

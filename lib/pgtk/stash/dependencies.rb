@@ -11,14 +11,14 @@ module Pgtk::Stash::Dependencies
 
   IDENT = /"(?:[^"]|"")*"|[[:alpha:]_][[:alnum:]_$]*/
   RELATION = /(?:(?:#{IDENT})\s*\.\s*)*(#{IDENT})(?![\w.$"])/
-  TARGET = /(?![[:alnum:]_$])\s*(?:ONLY(?![[:alnum:]_$])\s*\(?\s*)?#{RELATION}/i
+  TARGET = /\s*(?:ONLY(?![[:alnum:]_$])\s*\(?\s*)?#{RELATION}/i
   QUOTED = /'(?:''|[^'])*'|"(?:[^"]|"")*"/
 
   ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
-  ALTS_RE = /(?<=^|[\s(])(?:#{ALTS.join('|').gsub(' ', '\\s+')})#{TARGET}/i
+  ALTS_RE = /(?<![[:alnum:]_$])(?:#{ALTS.join('|').gsub(' ', '\\s+')})(?![[:alnum:]_$])#{TARGET}/i
 
-  READS_RE = /(?<=^|[\s)])(?:FROM|JOIN)#{TARGET}(?=\s|[*,);]|$)/i
-  COMMA_SOURCE = /,\s*#{TARGET}(?=\s|[*,);]|$)/i
+  READS_RE = /(?<![[:alnum:]_$])(?:FROM|JOIN)(?![[:alnum:]_$])#{TARGET}(?=\s|[*,);]|$)/i
+  COMMA_SOURCE = /,#{TARGET}(?=\s|[*,);]|$)/i
 
   private_constant :MODS, :MIXED_MODS, :ALTS, :IDENT, :RELATION, :TARGET, :QUOTED
   private_constant :MODS_RE, :ALTS_RE, :READS_RE, :COMMA_SOURCE
