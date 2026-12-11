@@ -20,6 +20,7 @@ class TestStashSamples < Pgtk::Test
       assert_equal(2, stash.exec(sql, &:ntuples))
       commented = ['SELECT id FROM book TABLESAMPLE -- method on the next line', "\n pg_catalog.bernoulli(100)"]
       assert_equal(2, stash.exec(commented).length)
+      assert_equal(pool.exec(commented), stash.exec(commented))
     end
   end
 
@@ -38,7 +39,13 @@ class TestStashSamples < Pgtk::Test
       pool.stub(:exec, counting) do
         assert_equal(2, stash.exec(query, [100]).length)
         assert_equal(2, stash.exec(query, [100]).length)
-        assert_equal(2, dispatched)
+        locked = '(select id from book tablesample bernoulli(100) for no key update)'
+        assert_equal(2, stash.exec(locked, &:ntuples))
+        assert_equal(2, stash.exec(locked, &:ntuples))
+        label = 'SELECT id AS merge FROM book tablesample bernoulli(100)'
+        assert_equal(2, stash.exec(label, &:ntuples))
+        assert_equal(2, stash.exec(label, &:ntuples))
+        assert_equal(6, dispatched)
       end
     end
   end
