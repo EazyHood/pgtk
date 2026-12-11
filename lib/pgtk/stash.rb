@@ -274,7 +274,7 @@ class Pgtk::Stash
       @stash[:queries][pure] ||= {}
       existing = @stash[:queries][pure][key]
       stillborn = tables.any? { |t| (cur = @stash[:table_mod][t]) && cur != marks[t] }
-      entry = { ret:, params:, result:, used: Time.now }
+      entry = { ret:, params:, result:, used: Time.now, popularity: 0 }
       entry[:stale] =
         if existing && existing[:stale]
           existing[:stale]
@@ -288,9 +288,10 @@ class Pgtk::Stash
 
   def bump(pure, key)
     @entrance.with_write_lock do
-      @stash[:queries][pure][key][:popularity] ||= 0
-      @stash[:queries][pure][key][:popularity] += 1
-      @stash[:queries][pure][key][:used] = Time.now
+      entry = @stash.dig(:queries, pure, key)
+      next unless entry
+      entry[:popularity] = (entry[:popularity] || 0) + 1
+      entry[:used] = Time.now
     end
   end
 
