@@ -134,8 +134,8 @@ class Pgtk::Stash
   # @return [Object] The result of the block
   def transaction
     @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
-    end
+      yield(Txn.new(t, stash: @stash, loog: @loog, entrance: @entrance))
+    end.tap { Txn.expire(@stash, @entrance) }
   end
 
   private
@@ -256,7 +256,7 @@ class Pgtk::Stash
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
-      marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+      marks = (tables + [:transaction]).to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
@@ -267,13 +267,14 @@ class Pgtk::Stash
   def cache(pure, key, params, result, ret, tables, marks)
     raise(ArgumentError, "No tables at #{pure.inspect}") if tables.empty?
     @entrance.with_write_lock do
+      next unless marks.delete(:transaction) == @stash[:table_mod][:transaction]
       tables.each do |t|
         @stash[:tables][t] = [] if @stash[:tables][t].nil?
         @stash[:tables][t].append(pure).uniq!
       end
       @stash[:queries][pure] ||= {}
       existing = @stash[:queries][pure][key]
-      stillborn = tables.any? { |t| (cur = @stash[:table_mod][t]) && cur != marks[t] }
+      stillborn = marks.any? { |t, mark| @stash[:table_mod][t] != mark }
       entry = { ret:, params:, result:, used: Time.now }
       entry[:stale] =
         if existing && existing[:stale]
@@ -393,7 +394,7 @@ class Pgtk::Stash
     pinned = nil
     snapshot =
       @entrance.with_read_lock do
-        pinned = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+        pinned = (tables + [:transaction]).to_h { |t| [t, @stash[:table_mod][t]] }
         @stash[:queries][query]&.filter_map do |k, h|
           next unless h[:stale]
           next if h[:stale] > Time.now - @delay
@@ -418,3 +419,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/txn'
