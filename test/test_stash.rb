@@ -159,6 +159,22 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_caches_text_and_binary_results_separately
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('one')")
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT $1::int4 AS n FROM book'
+      [[0, 1], [1, 0]].each_with_index do |formats, index|
+        params = [42 + index]
+        cached = formats.to_h { |format| [format, stash.exec(query, params, format)] }
+        cached.each do |format, value|
+          assert_equal(pool.exec(query, params, format), value)
+          assert_same(value, stash.exec(query, params, format))
+        end
+      end
+    end
+  end
+
   def test_raise_no_tables_error
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
