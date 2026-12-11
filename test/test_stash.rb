@@ -159,22 +159,6 @@ class TestStash < Pgtk::Test
     end
   end
 
-  def test_caches_text_and_binary_results_separately
-    fake_pool do |pool|
-      pool.exec("INSERT INTO book (title) VALUES ('one')")
-      stash = Pgtk::Stash.new(pool)
-      query = 'SELECT $1::int4 AS n FROM book'
-      [[0, 1], [1, 0]].each_with_index do |formats, index|
-        params = [42 + index]
-        cached = formats.to_h { |format| [format, stash.exec(query, params, format)] }
-        cached.each do |format, value|
-          assert_equal(pool.exec(query, params, format), value)
-          assert_same(value, stash.exec(query, params, format))
-        end
-      end
-    end
-  end
-
   def test_raise_no_tables_error
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
@@ -220,6 +204,37 @@ class TestStash < Pgtk::Test
         assert_includes(d, '0 stale queries in cache')
         assert_includes(d, '0 tables in cache')
       end
+    end
+  end
+
+  def test_caches_text_and_binary_results_separately
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('one')")
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT $1::int4 AS n FROM book'
+      [[0, 1], [1, 0]].each_with_index do |formats, index|
+        params = [42 + index]
+        cached = formats.to_h { |format| [format, stash.exec(query, params, format)] }
+        cached.each do |format, value|
+          assert_equal(pool.exec(query, params, format), value)
+          assert_same(value, stash.exec(query, params, format))
+        end
+      end
+    end
+  end
+
+  def test_reuses_a_preexisting_result_with_its_original_format
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('one')")
+      query = 'SELECT $1::int4 AS n FROM book'
+      args = [42]
+      binary = pool.exec(query, args, 1)
+      entry = { ret: binary, result: 1, params: args, used: Time.now }
+      shared = { queries: { query => { '42' => entry } }, tables: { 'book' => [query] } }
+      stash = Pgtk::Stash.new(pool, stash: shared)
+      assert_same(binary, stash.exec(query, args, 1))
+      assert_equal(pool.exec(query, args), stash.exec(query, args))
+      assert_same(binary, stash.exec(query, args, 1))
     end
   end
 
