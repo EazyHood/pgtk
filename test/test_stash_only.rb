@@ -41,7 +41,7 @@ class TestStashOnly < Pgtk::Test
       pool.exec('CREATE TABLE "Category" (id int)')
       stash = Pgtk::Stash.new(pool)
       parent = 'SELECT count(*) FROM only Book'
-      joined = 'SELECT count(*) FROM book CROSS JOIN only (public."Category")'
+      joined = 'SELECT count(*) FROM book CROSS JOIN only (public . "Category")'
       assert_equal('0', stash.exec(parent).first.fetch('count'))
       stash.exec("INSERT INTO book (title) VALUES ('parent')")
       assert_equal('1', stash.exec(parent).first.fetch('count'))

@@ -38,8 +38,8 @@ class Pgtk::Stash
   ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
 
   ONLY_PREFIX = "\\s*\\(?\\s*(?:#{IDENT}\\s*\\.\\s*)*".freeze
-  READS_RE = Regexp.new("(?<=^|\\s)(?i:FROM|JOIN)\\s+(?:(?i:ONLY)\\b#{ONLY_PREFIX})?(#{IDENT})(?=[\\s;)]|$)")
-  UNTRACKED_ONLY = Regexp.new("(?i:\\b(?:FROM|JOIN)\\s+ONLY)\\b(?!#{ONLY_PREFIX}#{IDENT}(?=[\\s;)]|$))")
+  READS_RE = Regexp.new("(?<=^|\\s)(?i:FROM|JOIN)\\s+(?:(?i:ONLY)\\b#{ONLY_PREFIX})?(#{IDENT})(?!\\s*\\.)(?=[\\s;)]|$)")
+  UNTRACKED_ONLY = Regexp.new("(?i:\\b(?:FROM|JOIN)\\s+ONLY)\\b(?!#{ONLY_PREFIX}#{IDENT}(?!\\s*\\.)(?=[\\s;)]|$))")
   private_constant :ONLY_PREFIX, :UNTRACKED_ONLY
 
   SEPARATOR = ' --%*@#~($-- '
