@@ -122,9 +122,10 @@ class Pgtk::Stash
   def exec(query, params = [], result = 0)
     sql = query.is_a?(Array) ? query.join(' ') : query
     pure = sql.gsub(/\s+/, ' ').strip
-    if MODS_RE.match?(pure) || SystemCalls.modification?(pure)
+    route = SystemCalls.route(sql)
+    if MODS_RE.match?(pure) || route == :modify
       modify(pure, params, result)
-    elsif SystemCalls.read?(sql)
+    elsif route == :read
       @pool.exec(sql, params, result)
     else
       select(pure, params, result)

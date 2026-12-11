@@ -20,7 +20,9 @@ class TestStashSystemReads < Pgtk::Test
       queries = [
         'SELECT pg_backend_pid() AS value',
         'select (pg_catalog.PG_BACKEND_PID ()) AS value',
-        'SELECT pg_catalog."pg_backend_pid"() AS value'
+        'SELECT pg_catalog."pg_backend_pid"() AS value',
+        '/* diagnostics */ SELECT pg_catalog.pg_backend_pid() AS value',
+        'SELECT pg_backend_pid /* outer /* inner */ comment */ () AS value'
       ]
       queries.each do |sql|
         first = stash.exec(sql)
