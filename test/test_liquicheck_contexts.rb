@@ -17,7 +17,8 @@ class TestLiquicheckContexts < Pgtk::Test
     output = check('', 'contextFilter="test"', '001', failure: true)
     assert_includes(output, 'has no suffix in test context')
     output = check('contextFilter="qa"', 'context="smoke"', '001', failure: true)
-    assert_includes(output, 'has no suffix in qa AND smoke context')
+    assert_includes(output, 'has no suffix in (qa) AND (smoke) context')
+    assert_includes(check('context="qa OR prod"', 'context="smoke"', '001', failure: true), '(qa OR prod) AND (smoke)')
     assert_empty(check('context="qa"', 'context="smoke"', '001-qa'))
   end
 
