@@ -60,10 +60,12 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
   def verify(errors, file, node, path)
     id = node.attr('id')&.to_s
     author = node.attr('author')&.to_s
-    context = node.attr('context')&.to_s
+    context =
+      [node.parent, node].filter_map { |el| (el['context'] || el['contextFilter'])&.strip }
+        .reject(&:empty?).join(' AND ')
     on(errors, file) do
       demand(id, 'ID is empty')
-      confirm(id, /[-a-z]+/, "ID #{id.inspect} has no suffix in #{context} context") if context
+      confirm(id, /[-a-z]+/, "ID #{id.inspect} has no suffix in #{context} context") unless context.empty?
     end
     on(errors, file) do
       demand(author, 'author is empty')
