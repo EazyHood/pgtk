@@ -37,7 +37,10 @@ class Pgtk::Stash
   ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
   ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
 
-  READS_RE = Regexp.new("(?<=^|\\s)(?i:FROM|JOIN)\\s(?:(?i:ONLY)\\s+)?(#{IDENT})(?=\\s|;|$)")
+  READS_RE = Regexp.new(
+    "(?<=^|\\s)(?i:FROM|JOIN)\\s+(?:(?i:ONLY)\\b\\s*\\(?\\s*(?:#{IDENT}\\s*\\.\\s*)*)?" \
+    "(#{IDENT})(?=[\\s;)]|$)"
+  )
 
   SEPARATOR = ' --%*@#~($-- '
 

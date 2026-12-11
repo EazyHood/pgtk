@@ -13,12 +13,14 @@ class TestStashOnly < Pgtk::Test
       pool.exec('CREATE TABLE excerpt () INHERITS (book)')
       pool.exec("INSERT INTO excerpt (title) VALUES ('child')")
       stash = Pgtk::Stash.new(pool)
-      query = 'SELECT count(*) FROM ONLY book'
       assert_equal('1', pool.exec('SELECT count(*) FROM book').first.fetch('count'))
-      assert_equal('0', stash.exec(query).first.fetch('count'))
-      assert_same(stash.exec(query), stash.exec(query))
+      reads = ['SELECT count(*) FROM ONLY book', 'SELECT count(*) FROM ONLY (public.book)']
+      reads.each do |query|
+        assert_equal('0', stash.exec(query).first.fetch('count'))
+        assert_same(stash.exec(query), stash.exec(query))
+      end
       stash.exec("INSERT INTO book (title) VALUES ('parent')")
-      assert_equal('1', stash.exec(query).first.fetch('count'))
+      reads.each { |query| assert_equal('1', stash.exec(query).first.fetch('count')) }
     end
   end
 
