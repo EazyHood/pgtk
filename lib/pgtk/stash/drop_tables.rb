@@ -10,12 +10,14 @@ module Pgtk::Stash::DropTables
   IDENT = /"(?:[^"]|"")+"|[[:alpha:]_][[:alnum:]_$]*/
   private_constant :IDENT
 
-  # Get cache table names, omitting each optional schema qualifier.
-  # @param [String] sql Normalized SQL statement
+  # Get cache table names, omitting each optional database and schema qualifier.
+  # @param [String] sql Original PostgreSQL statement
   # @return [Array<String>, nil] Names in the statement, or nil for a different command
   def self.names(sql)
+    return unless %r{\A\s*(?:DROP\b|--|/\*)}i.match?(sql)
     scanner = StringScanner.new(sql)
-    return unless scanner.skip(/\ADROP\b/i)
+    space(scanner)
+    return unless scanner.skip(/DROP\b/i)
     space(scanner)
     return unless scanner.skip(/TABLE\b/i)
     space(scanner)
@@ -29,22 +31,24 @@ module Pgtk::Stash::DropTables
       name = scanner.scan(IDENT)
       break unless name
       space(scanner)
-      if scanner.skip(/\./)
+      while scanner.skip(/\./)
         space(scanner)
         name = scanner.scan(IDENT)
         break unless name
         space(scanner)
       end
+      break unless name
       names << (name.start_with?('"') ? name[1...-1].gsub('""', '"') : name.downcase)
       break unless scanner.skip(/,/)
     end
     names
   end
 
-  # PostgreSQL permits nested block comments between relation names.
+  # Skip PostgreSQL whitespace, line comments and nested block comments.
   def self.space(scanner)
     loop do
       scanner.skip(/\s+/)
+      next if scanner.skip(/--[^\n\r]*/)
       break unless scanner.skip(%r{/\*})
       depth = 1
       until depth.zero?
