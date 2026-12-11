@@ -30,7 +30,7 @@ require_relative '../pgtk'
 # License:: MIT
 class Pgtk::Stash
   MODS = %w[INSERT DELETE UPDATE LOCK VACUUM TRANSACTION COMMIT ROLLBACK REINDEX TRUNCATE CREATE ALTER DROP SET].freeze
-  MODS_RE = Regexp.union(Regexp.new("(^|\\s)(#{MODS.join('|')})(\\s|$)"), /\ADROP\s+TABLE\b/i)
+  MODS_RE = Regexp.union(Regexp.new("(^|\\s)(#{MODS.join('|')})(\\s|$)"), /\ADROP\b/i)
 
   IDENT = '[a-z_][a-z0-9_]*'
 

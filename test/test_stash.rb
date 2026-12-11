@@ -330,7 +330,10 @@ class TestStash < Pgtk::Test
       reads = %w[obsolete_a obsolete_b].map { |table| "SELECT count(*) FROM #{table}" }
       reads.each { |query| stash.exec(query) }
       stash.exec('SELECT count(*) FROM book').then do |fresh|
-        stash.exec('drop table IF EXISTS obsolete_a, "old, reports", public."obsolete_b" RESTRICT;')
+        stash.exec(
+          'drop table IF /* optional */ EXISTS obsolete_a, "old, reports", ' \
+          '/* outer /* nested */ , book */ public."obsolete_b" RESTRICT;'
+        )
         reads.each { |query| assert_raises(PG::UndefinedTable) { stash.exec(query) } }
         assert_same(fresh, stash.exec('SELECT count(*) FROM book'))
       end
