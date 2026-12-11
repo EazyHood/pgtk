@@ -56,4 +56,22 @@ class TestStashCopies < Pgtk::Test
     assert_equal('payload', stash.exec(query).first.dig('decoded', 'x', 0))
     assert_equal('payload', rows.first.dig('decoded', 'x', 0))
   end
+
+  def test_preserves_copied_keys_and_struct_members
+    key = ['key']
+    record = Struct.new(:parts).new(['value'])
+    rows = [{ 'decoded' => { key => record }, 'key' => key }]
+    pool = Object.new
+    pool.define_singleton_method(:exec) { |*| rows }
+    stash = Pgtk::Stash.new(pool, copy: true)
+    query = 'SELECT decoded FROM book'
+    row = stash.exec(query).first
+    assert_same(row.fetch('key'), row.fetch('decoded').keys.first)
+    copy = row.fetch('decoded').values.first
+    copy.parts.first.replace('edited')
+    row.fetch('key').first.replace('changed')
+    assert_equal(['value'], record.parts)
+    assert_equal(['key'], key)
+    assert_equal(['value'], stash.exec(query).first.fetch('decoded').values.first.parts)
+  end
 end

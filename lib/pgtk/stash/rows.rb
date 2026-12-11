@@ -13,7 +13,10 @@ module Pgtk::Stash::Rows
     when Array
       duplicate.map! { |item| copy(item, seen) }
     when Hash
-      duplicate.transform_values! { |item| copy(item, seen) }
+      duplicate.clear
+      value.each { |key, item| duplicate[copy(key, seen)] = copy(item, seen) }
+    when Struct
+      value.each_pair { |name, item| duplicate[name] = copy(item, seen) }
     end
     duplicate
   end
