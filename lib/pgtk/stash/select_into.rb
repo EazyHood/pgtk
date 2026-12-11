@@ -16,24 +16,33 @@ module Pgtk::Stash::SelectInto
     return unless /\binto\b/i.match?(sql)
     scan = StringScanner.new(sql)
     return unless %w[select with].include?(token(scan)&.downcase)
-    names = []
+    destinations = []
+    writes = []
     while (word = token(scan))
-      next unless word.casecmp?('into')
-      name = token(scan)
-      name = token(scan) while MODIFIERS.include?(name&.downcase)
-      loop do
-        offset = scan.pos
-        if token(scan) == '.'
-          name = token(scan)
-        else
-          scan.pos = offset
-          break
+      target =
+        case word.downcase
+        when 'into' then destinations
+        when 'update' then writes
+        when 'delete' then writes if token(scan)&.casecmp?('from')
         end
-      end
-      next unless name
-      names << (name.start_with?('"') ? name[1...-1].gsub('""', '"') : name.downcase)
+      target << relation(scan) if target
     end
-    names unless names.empty?
+    (destinations + writes).compact unless destinations.empty?
+  end
+
+  def self.relation(scan)
+    name = token(scan)
+    name = token(scan) while MODIFIERS.include?(name&.downcase) || name&.casecmp?('only') || name == '('
+    loop do
+      offset = scan.pos
+      if token(scan) == '.'
+        name = token(scan)
+      else
+        scan.pos = offset
+        break
+      end
+    end
+    name&.start_with?('"') ? name[1...-1].gsub('""', '"') : name&.downcase
   end
 
   def self.token(scan)
@@ -59,5 +68,5 @@ module Pgtk::Stash::SelectInto
       depth += scan.matched == '/*' ? 1 : -1
     end
   end
-  private_class_method :comment, :token
+  private_class_method :comment, :relation, :token
 end

@@ -43,4 +43,20 @@ class TestStashSelectInto < Pgtk::Test
       ].each { |query| assert_same(stash.exec(query), stash.exec(query)) }
     end
   end
+
+  def test_invalidates_data_modified_inside_the_cte
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('before')")
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT title FROM book'
+      assert_equal('before', stash.exec(query).first.fetch('title'))
+      stash.exec(
+        ["WITH edited AS (UPDATE book SET title = 'after' RETURNING title)", 'SELECT title INTO report FROM edited']
+      )
+      assert_equal([{ 'title' => 'after' }], stash.exec(query))
+      assert_equal([{ 'title' => 'after' }], pool.exec('SELECT title FROM report'))
+      stash.exec('WITH removed AS (DELETE FROM book RETURNING title) SELECT title INTO archive FROM removed')
+      assert_empty(stash.exec(query))
+    end
+  end
 end
