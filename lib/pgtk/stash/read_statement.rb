@@ -39,7 +39,7 @@ module Pgtk::Stash::ReadStatement
   # the same expression. Route a read to the server if any source is omitted.
   def self.tracked?(visible, original, reads)
     sources = visible.scan(reads).flatten
-    return false if sources.empty? || sources.uniq.sort != original.scan(reads).flatten.uniq.sort
+    return false if sources.empty? || Set.new(sources) != Set.new(original.scan(reads), &:first)
     return false unless visible.scan(/\b(?:from|join)\b/i).size == sources.size
     return false if /\b(?:from|join)\s+(?:only\b|lateral\b|[[:word:]$]+\s*\.)/i.match?(visible)
     !visible.split(/\bfrom\b/i, 2).last.include?(',')
