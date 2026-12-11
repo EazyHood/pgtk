@@ -45,7 +45,7 @@ require 'pgtk/pgsql_task'
 Pgtk::PgsqlTask.new :pgsql do |t|
   # Temp directory with PostgreSQL files:
   t.dir = 'target/pgsql'
-  # Start with an empty test database each time.
+  # Delete the previous target/pgsql directory before starting.
   t.fresh = true
   t.user = 'test'
   t.password = 'test'
@@ -72,7 +72,7 @@ Pgtk::LiquibaseTask.new liquibase: :pgsql do |t|
   t.master = 'liquibase/master.xml'
   # YAML files connection details:
   t.yaml = ['target/pgsql-config.yml', 'config.yml']
-  # Leave contexts empty to run every changeset.
+  # Exclude changesets in the test context.
   t.contexts = '!test'
   # Use the quiet Maven output during the update.
   t.quiet = true
