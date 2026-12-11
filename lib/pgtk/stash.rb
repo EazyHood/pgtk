@@ -123,7 +123,7 @@ class Pgtk::Stash
     sql = query.is_a?(Array) ? query.join(' ') : query
     pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) && (visible = ReadStatement.code(sql))
-      return @pool.exec(sql, params, result) unless READS_RE.match?(visible)
+      return @pool.exec(sql, params, result) unless ReadStatement.tracked?(visible, sql, READS_RE)
       return select(sql, params, result)
     end
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)

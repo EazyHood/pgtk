@@ -52,4 +52,21 @@ class TestStashReadKeywords < Pgtk::Test
       refute_equal(stash.exec(clock).first.fetch('stamp'), stash.exec(clock).first.fetch('stamp'))
     end
   end
+
+  def test_follows_every_read_dependency
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE label (id int)')
+      pool.exec('INSERT INTO label VALUES (1)')
+      stash = Pgtk::Stash.new(pool)
+      queries = [
+        "SELECT book.title, ' UPDATE bird ' AS note FROM  book CROSS JOIN label ORDER BY book.title",
+        "SELECT book.title, ' UPDATE bird ' AS note FROM public . book CROSS JOIN label ORDER BY book.title",
+        "SELECT book.title, ' UPDATE bird ' AS note FROM label, book ORDER BY book.title",
+        "SELECT book.title, ' UPDATE bird ' AS note FROM only book CROSS JOIN label ORDER BY book.title"
+      ]
+      queries.each { |query| assert_empty(stash.exec(query)) }
+      stash.exec("INSERT INTO book (title) VALUES ('new')")
+      queries.each { |query| assert_equal(pool.exec(query), stash.exec(query)) }
+    end
+  end
 end
