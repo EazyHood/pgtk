@@ -50,6 +50,12 @@ require_relative 'impatient'
 # License:: MIT
 class Pgtk::Retry
   BACKOFFS = [0.05, 0.2, 1.0].freeze
+  CTE_WRITES = /\b(?:insert|update|delete|merge|into|for|nextval|setval)\b/i
+  CTE_COLUMNS = /\A\s*WITH\s+(?:RECURSIVE\s+)?[\w$]+\s*\([\w$,\s]+\)(?=\s+AS\b)/i
+  CTE_CALL = /(?:(?<schema>[[:alnum:]_$]+)\s*\.\s*)?(?<name>[[:alnum:]_$]+)\s*\(/i
+  AGGREGATES = %w[count sum avg min max].freeze
+  CLAUSES = %w[as materialized select from where join on and or in exists not].freeze
+  private_constant :CTE_WRITES, :CTE_COLUMNS, :CTE_CALL, :AGGREGATES, :CLAUSES
 
   # Constructor.
   #
@@ -101,7 +107,7 @@ class Pgtk::Retry
     begin
       @pool.exec(sql, *)
     rescue StandardError, Pgtk::Impatient::TooSlow => e
-      raise(e) unless query.strip.upcase.start_with?('SELECT')
+      raise(e) unless query.strip.upcase.start_with?('SELECT') || cte?(query)
       attempt += 1
       raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
       sleep(BACKOFFS[attempt - 1] || BACKOFFS.last) if e.is_a?(PG::ConnectionBad)
@@ -115,6 +121,23 @@ class Pgtk::Retry
   # @return [Object] Result of the block
   def transaction(&)
     @pool.transaction(&)
+  end
+
+  private
+
+  # Accept a single WITH query containing SELECT and no write or locking
+  # clause. Ambiguous punctuation and words inside literals can suppress a retry.
+  def cte?(query)
+    sql = query.rstrip.delete_suffix(';')
+    return false unless /\A\s*WITH\b/i.match?(sql) && /\bSELECT\b/i.match?(sql)
+    return false if %r{;|/\*|--|"|\\|\$[[:alpha:]_]*\$}.match?(sql) || CTE_WRITES.match?(sql)
+    sql.sub(CTE_COLUMNS, 'WITH').scan(CTE_CALL).all? do |schema, name|
+      if schema
+        schema.casecmp?('pg_catalog') && AGGREGATES.include?(name.downcase)
+      else
+        CLAUSES.include?(name.downcase)
+      end
+    end
   end
 end
 
