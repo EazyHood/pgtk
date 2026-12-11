@@ -6,7 +6,11 @@
 # Recognize configured relation names in the SQL supplied to the stash.
 module Pgtk::Stash::Relations
   IDENT = /"(?:[^"]|"")*"|[[:alpha:]_][[:alnum:]_$]*/
-  SOURCE = /\b(?:FROM|JOIN|TABLE)\s+(?:ONLY\s+)?(?:\(\s*)*(?:(?:#{IDENT})\s*\.\s*)*(#{IDENT})/i
+  SOURCE = /
+    \b(?:FROM|JOIN|TABLE)(?![[:alnum:]_$])\s*
+    (?:ONLY(?![[:alnum:]_$])\s*)?(?:\(\s*)*
+    (?:(?:#{IDENT})\s*\.\s*)*(#{IDENT})
+  /ix
 
   private_constant :IDENT, :SOURCE
 

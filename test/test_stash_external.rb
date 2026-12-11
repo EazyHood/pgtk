@@ -39,6 +39,37 @@ class TestStashExternal < Pgtk::Test
     end
   end
 
+  def test_reads_quoted_relations_next_to_keywords
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE shelf (id INT)')
+      pool.exec('INSERT INTO shelf VALUES (1)')
+      pool.exec('CREATE TABLE "edi""tor" (id INT)')
+      pool.exec('INSERT INTO "edi""tor" VALUES (1)')
+      stash = Pgtk::Stash.new(pool, volatile: ['edi"tor'])
+      queries =
+        ['JOIN"edi""tor" ext', 'JOIN ONLY(public."edi""tor") ext'].map do |source|
+          "SELECT ext.id FROM shelf #{source} ON true"
+        end
+      queries.each { |q| assert_equal([{ 'id' => '1' }], stash.exec(q)) }
+      pool.exec('UPDATE "edi""tor" SET id = 2')
+      queries.each { |q| assert_equal([{ 'id' => '2' }], stash.exec(q)) }
+    end
+  end
+
+  def test_preserves_spaces_in_table_names
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE "editor  shelf" (id INT)')
+      pool.exec('CREATE TABLE "editor shelf" (id INT)')
+      pool.exec('INSERT INTO "editor  shelf" VALUES (7)')
+      pool.exec('INSERT INTO "editor shelf" VALUES (9)')
+      stash = Pgtk::Stash.new(pool, volatile: ['editor  shelf'])
+      query = ['SELECT id', 'FROM "editor  shelf"']
+      assert_equal([{ 'id' => '7' }], stash.exec(query))
+      pool.exec('UPDATE "editor  shelf" SET id = 8')
+      assert_equal([{ 'id' => '8' }], stash.exec(query))
+    end
+  end
+
   def test_preserves_the_exclusion_in_transactions
     fake_pool(2) do |pool|
       pool.exec("INSERT INTO book (title) VALUES ('old')")
