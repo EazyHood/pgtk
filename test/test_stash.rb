@@ -178,7 +178,7 @@ class TestStash < Pgtk::Test
       pool.exec('CREATE SEQUENCE report_seq')
       pool.exec("INSERT INTO book (title) VALUES ('one')")
       stash = Pgtk::Stash.new(pool)
-      advance = "SELECT pg_catalog.nextval('report_seq') AS n FROM book"
+      advance = "SELECT pg_catalog.nextval /* reporting */ ('report_seq') AS n FROM book"
       current = "SELECT currval('report_seq') AS n"
       latest = 'SELECT LASTVAL() AS n'
       reset = "SELECT setval('report_seq', 20) AS n"
