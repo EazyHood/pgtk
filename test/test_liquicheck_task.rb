@@ -104,8 +104,8 @@ class TestLiquicheckTask < Pgtk::Test
         t.dir = '.'
         t.pattern = '*.xml'
       end
-      assert_raises(SystemExit) do
-        assert_output(/XML is broken/) do
+      assert_output(/XML is broken/) do
+        assert_raises(SystemExit) do
           Dir.stub(:pwd, dir) do
             Rake::Task['liquicheck_broken'].invoke
           end
