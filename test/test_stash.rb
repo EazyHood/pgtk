@@ -228,10 +228,12 @@ class TestStash < Pgtk::Test
       pool.exec("INSERT INTO book (title) VALUES ('one')")
       query = 'SELECT $1::int4 AS n FROM book'
       args = [42]
-      binary = pool.exec(query, args, 1)
-      entry = { ret: binary, result: 1, params: args, used: Time.now }
-      shared = { queries: { query => { '42' => entry } }, tables: { 'book' => [query] } }
+      shared = { queries: {}, tables: {} }
       stash = Pgtk::Stash.new(pool, stash: shared)
+      binary = stash.exec(query, args, 1)
+      entries = shared.fetch(:queries).fetch(query)
+      key = entries.keys.fetch(0)
+      entries[key.first] = entries.delete(key)
       assert_same(binary, stash.exec(query, args, 1))
       assert_equal(pool.exec(query, args), stash.exec(query, args))
       assert_same(binary, stash.exec(query, args, 1))
