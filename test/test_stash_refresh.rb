@@ -45,6 +45,20 @@ class TestStashRefresh < Pgtk::Test
     end
   end
 
+  def test_refreshes_unicode_identifiers
+    fake_pool do |pool|
+      prepare(pool)
+      stash = Pgtk::Stash.new(pool)
+      assert_equal('1', stash.exec(READ).first.fetch('n'))
+      pool.exec("INSERT INTO book (title) VALUES ('second')")
+      stash.exec('REFRESH MATERIALIZED VIEW U&"ledg\0065r".U&"repor!0074" /*escape*/ UESCAPE \'!\'')
+      assert_equal('2', stash.exec(READ).first.fetch('n'))
+      pool.exec("INSERT INTO book (title) VALUES ('third')")
+      stash.exec('REFRESH MATERIALIZED VIEW U&"repo\+000072t"')
+      assert_equal('3', stash.exec(READ).first.fetch('n'))
+    end
+  end
+
   def test_respects_unpopulated_views
     fake_pool do |pool|
       prepare(pool)
@@ -134,6 +148,15 @@ class TestStashRefresh < Pgtk::Test
       end
       stash.transaction { |txn| txn.exec(refresh) }
       assert_equal('2', stash.exec(READ).first.fetch('n'))
+      pool.exec("INSERT INTO book (title) VALUES ('third')")
+      assert_raises(RuntimeError) do
+        stash.transaction do |txn|
+          txn.exec(refresh)
+          txn.exec('COMMIT')
+          raise(RuntimeError, 'already committed')
+        end
+      end
+      assert_equal('3', stash.exec(READ).first.fetch('n'))
     end
   end
 
