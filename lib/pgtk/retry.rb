@@ -136,6 +136,10 @@ class Pgtk::Retry
     body = sql.sub(CTE_COLUMNS, 'WITH')
     return false if %r{;|,|::|/\*|--|"|\\|\$[[:alpha:]_]*\$}.match?(body) || CTE_WRITES.match?(body)
     return false if /\b(?:from|join|table)\b(?!\s+#{Regexp.escape(label[1])}(?![[:alnum:]_$]|\s*\.))/i.match?(body)
+    unless /\A\s*WITH\s+RECURSIVE\b/i.match?(sql)
+      definition = /\A\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(([^()'"]*)\)\s*SELECT\b/i.match(sql[label.end(0)..])
+      return false unless definition && !/\b(?:from|join|table)\b/i.match?(definition[1])
+    end
     body.scan(CTE_CALL).all? do |schema, name|
       if schema
         schema.casecmp?('pg_catalog') && AGGREGATES.include?(name.downcase)

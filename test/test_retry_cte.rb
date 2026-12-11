@@ -80,6 +80,11 @@ class TestRetryCte < Pgtk::Test
       assert_raises(PG::ConnectionBad) { interrupted(pool, calls).exec(sql) }
       assert_equal([sql], calls)
       assert_equal([{ 'last_value' => '1' }], pool.exec('SELECT last_value FROM ticket'))
+      shadowed = 'WITH issued AS (SELECT number FROM issued) SELECT number FROM issued'
+      attempts = []
+      assert_raises(PG::ConnectionBad) { interrupted(pool, attempts).exec(shadowed) }
+      assert_equal([shadowed], attempts)
+      assert_equal([{ 'last_value' => '2' }], pool.exec('SELECT last_value FROM ticket'))
     end
   end
 
@@ -89,6 +94,15 @@ class TestRetryCte < Pgtk::Test
       sql = 'WITH numbers AS (SELECT 1 AS n) SELECT n / 0 FROM numbers'
       assert_raises(PG::DivisionByZero) { interrupted(pool, calls).exec(sql) }
       assert_equal([sql], calls)
+    end
+  end
+
+  def test_retries_a_constant_cte
+    fake_pool do |pool|
+      calls = []
+      sql = 'WITH answer AS (SELECT 42 AS n) SELECT n FROM answer'
+      assert_equal([{ 'n' => '42' }], interrupted(pool, calls).exec(sql))
+      assert_equal([sql, sql], calls)
     end
   end
 end
