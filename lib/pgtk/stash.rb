@@ -30,7 +30,7 @@ require_relative '../pgtk'
 # License:: MIT
 class Pgtk::Stash
   MODS = %w[INSERT DELETE UPDATE LOCK VACUUM TRANSACTION COMMIT ROLLBACK REINDEX TRUNCATE CREATE ALTER DROP SET].freeze
-  MODS_RE = Regexp.new("(^|\\s)(#{MODS.join('|')})(\\s|$)")
+  MODS_RE = Regexp.union(Regexp.new("(^|\\s)(#{MODS.join('|')})(\\s|$)"), /\ADROP\s+TABLE\b/i)
 
   IDENT = '[a-z_][a-z0-9_]*'
 
@@ -121,9 +121,7 @@ class Pgtk::Stash
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
     pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
-    if (tables = DropTables.names(pure))
-      modify(pure, params, result, tables)
-    elsif MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
+    if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
       select(pure, params, result)
@@ -220,7 +218,9 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result, tables = pure.scan(ALTS_RE).flatten)
+  def modify(pure, params, result)
+    tables = DropTables.names(pure) || pure.scan(ALTS_RE).flatten
+    tables.uniq!
     affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
