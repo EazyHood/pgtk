@@ -49,4 +49,22 @@ class TestStashVolatile < Pgtk::Test
       assert_includes(stash.dump, query)
     end
   end
+
+  def test_evaluates_available_random_generators
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('draw')")
+      stash = Pgtk::Stash.new(pool)
+      functions =
+        pool.exec(
+          "SELECT proname FROM pg_catalog.pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace " \
+          "AND proname IN ('random_normal', 'uuidv4', 'uuidv7')"
+        ).map { |row| "pg_catalog.#{row.fetch('proname')}()" }
+      functions.push(%q{pg_catalog.U&"r\0061ndom"()})
+      functions.uniq.each do |function|
+        query = "SELECT #{function} AS draw FROM book"
+        refute_equal(stash.exec(query).first.fetch('draw'), stash.exec(query).first.fetch('draw'), function)
+        refute_includes(stash.dump, query)
+      end
+    end
+  end
 end
