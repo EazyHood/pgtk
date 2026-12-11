@@ -61,6 +61,14 @@ class TestStashSamples < Pgtk::Test
       end
       stash.exec('INSERT INTO book (title) SELECT title FROM book TABLESAMPLE BERNOULLI(100)')
       assert_equal(2, stash.exec(text).length)
+      titles = 'SELECT title FROM book ORDER BY id'
+      assert_equal(%w[first first], stash.exec(titles).map { |row| row.fetch('title') })
+      query = [
+        'WITH sampled AS (SELECT id FROM book TABLESAMPLE SYSTEM(100))',
+        "UPDATE book SET title = 'fresh' WHERE id IN (SELECT id FROM sampled)"
+      ]
+      stash.exec(query)
+      assert_equal(%w[fresh fresh], stash.exec(titles).map { |row| row.fetch('title') })
     end
   end
 end
