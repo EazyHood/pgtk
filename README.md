@@ -95,8 +95,19 @@ pgsql:
   password: ...
 ```
 
-To run migrations from a PostgreSQL connection URL, omit `t.yaml` and
-set `DATABASE_URL` before invoking `bundle exec rake liquibase`.
+To use a PostgreSQL connection URL, put this task in your `Rakefile`:
+
+```ruby
+require 'pgtk/liquibase_task'
+
+Pgtk::LiquibaseTask.new do |t|
+  t.master = 'liquibase/master.xml'
+  t.schema = 'schema.sql'
+  t.quiet = true
+end
+```
+
+Set `DATABASE_URL` and run `bundle exec rake liquibase`.
 Use `postgres://user:password@host:port/database` and percent-encode reserved
 characters in credentials. The task uses the same database for the schema dump.
 It accepts the connection options `sslmode`, `connect_timeout`,
