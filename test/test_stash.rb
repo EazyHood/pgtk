@@ -90,10 +90,12 @@ class TestStash < Pgtk::Test
       literal = 'SELECT $label$; alter /* text */ table assignments$label$ AS title FROM assignments'
       assert_same(stash.exec(literal), stash.exec(literal))
       stash.exec(<<~SQL)
+        SELECT $😀$'$😀$;
         /* initial /* nested */ comment */ aLtEr /* deployment note */ TABLE
         -- the following line names the child
         assignments ADD COLUMN note TEXT DEFAULT 'two  words',
-        ADD FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE
+        ADD FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE;
+        SELECT 'finished';
       SQL
       assert_equal([{ 'project' => '1', 'note' => 'two  words' }], stash.exec(read))
       stash.exec('DELETE FROM projects WHERE id = 1')

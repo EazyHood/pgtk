@@ -11,8 +11,8 @@ class Pgtk::Stash
     DDL = /\b(?:ALTER|DROP|CREATE)\b/i
     TABLE_DDL = /(?:\A|;) *(?:ALTER|DROP|CREATE) (?:(?:TEMPORARY|TEMP|UNLOGGED|FOREIGN) )?TABLE\b/i
     HIDDEN = %r{
-      (?<![[:alnum:]_$])[eE]'(?:''|\\.|[^'\\])*' | '(?:''|[^'])*' | "(?:""|[^"])*" |
-      (?<![[:alnum:]_$])(?<tag>\$(?:[[:alpha:]_][[:alnum:]_]*)?\$).*?\k<tag> |
+      (?<![[:alnum:]_$[:^ascii:]])[eE]'(?:''|\\.|[^'\\])*' | '(?:''|[^'])*' | "(?:""|[^"])*" |
+      (?<![[:alnum:]_$[:^ascii:]])(?<tag>\$(?:[[:alpha:]_[:^ascii:]][[:alnum:]_[:^ascii:]]*)?\$).*?\k<tag> |
       --[^\r\n]* | (?<block>/\*(?:[^*/]++|/(?!\*)|\*(?!/)|\g<block>)*\*/)
     }mx
     private_constant :DDL, :TABLE_DDL, :HIDDEN
