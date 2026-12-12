@@ -35,6 +35,18 @@ class TestWire < Pgtk::Test
     end
   end
 
+  def test_preserves_omitted_ports_and_literal_plus
+    name = "PGTK_HOSTS_#{SecureRandom.hex(4)}"
+    ENV[name] = 'postgres://a,b:123,c/data?application_name=one+two%20three'
+    PG.stub(:connect, ->(options) { options }) do
+      options = Pgtk::Wire::Env.new(name).connection
+      assert_equal(',123,', options.fetch(:port))
+      assert_equal('one+two three', options.fetch(:application_name))
+    end
+  ensure
+    ENV.delete(name)
+  end
+
   def test_connects
     fake_config do |f|
       refute_nil(Pgtk::Wire::Yaml.new(f).connection)

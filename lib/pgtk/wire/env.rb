@@ -56,12 +56,12 @@ class Pgtk::Wire::Env
     uri = URI("#{list[1]}localhost#{list.post_match}")
     options = {
       host: locations.map { |location| URI::DEFAULT_PARSER.unescape(location.hostname.to_s) }.join(','),
-      port: locations.map { |location| location.port || 5432 }.join(','),
-      dbname: URI::DEFAULT_PARSER.unescape(uri.path.delete_prefix('/')),
+      port: locations.map(&:port).join(','),
+      dbname: (URI::DEFAULT_PARSER.unescape(uri.path.delete_prefix('/')) unless ['', '/'].include?(uri.path)),
       user: uri.user && URI::DEFAULT_PARSER.unescape(uri.user),
       password: uri.password && URI::DEFAULT_PARSER.unescape(uri.password)
     }.compact
-    options.merge!(URI.decode_www_form(uri.query.to_s).to_h.transform_keys(&:to_sym))
+    options.merge!(URI.decode_www_form(uri.query.to_s.gsub('+', '%2B')).to_h.transform_keys(&:to_sym))
     PG.connect(options.merge(@opts))
   end
 end
