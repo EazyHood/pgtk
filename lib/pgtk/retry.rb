@@ -3,6 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'strscan'
 require_relative '../pgtk'
 require_relative 'impatient'
 
@@ -101,7 +102,7 @@ class Pgtk::Retry
     begin
       @pool.exec(sql, *)
     rescue StandardError, Pgtk::Impatient::TooSlow => e
-      raise(e) unless query.strip.upcase.start_with?('SELECT')
+      raise(e) unless query.strip.upcase.start_with?('SELECT') || commented_read?(query)
       attempt += 1
       raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
       sleep(BACKOFFS[attempt - 1] || BACKOFFS.last) if e.is_a?(PG::ConnectionBad)
@@ -115,6 +116,25 @@ class Pgtk::Retry
   # @return [Object] Result of the block
   def transaction(&)
     @pool.transaction(&)
+  end
+
+  private
+
+  def commented_read?(query)
+    scan = StringScanner.new(query)
+    loop do
+      scan.skip(/\s+/)
+      next if scan.skip(/--[^\r\n]*/)
+      break unless scan.skip(%r{/\*})
+      depth = 1
+      until depth.zero?
+        return false unless scan.scan_until(%r{/\*|\*/})
+        depth += scan.matched == '/*' ? 1 : -1
+      end
+    end
+    return false unless scan.scan(/SELECT\b/i)
+    # Do not opt annotated writes, batches or sequence changes into replay.
+    !scan.rest.match?(/;(?=.*\S)|\b(?:into|nextval|setval)\b/im)
   end
 end
 
