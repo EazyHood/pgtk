@@ -36,12 +36,13 @@ class Pgtk::Stash
 
   ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
   ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
+  SETTING_TARGET_RE = Regexp.new(ALTS_RE.source, Regexp::IGNORECASE)
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
 
   SEPARATOR = ' --%*@#~($-- '
 
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :SETTING_TARGET_RE, :READS_RE, :SEPARATOR
 
   # Initialize a new Stash with query caching.
   #
@@ -122,10 +123,12 @@ class Pgtk::Stash
   def exec(query, params = [], result = 0)
     sql = query.is_a?(Array) ? query.join(' ') : query
     pure = sql.gsub(/\s+/, ' ').strip
-    if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
-      modify(pure, params, result, SessionSettings.match?(sql) ? sql : pure)
-    elsif SessionSettings.match?(sql)
-      @pool.exec(sql, params, result)
+    if SessionSettings.match?(sql)
+      tables = pure.scan(SETTING_TARGET_RE).map { |(name)| name.downcase }
+      return @pool.exec(sql, params, result) if tables.empty?
+      modify(sql, params, result, tables)
+    elsif MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
+      modify(pure, params, result, pure.scan(ALTS_RE).flatten)
     else
       select(pure, params, result)
     end
@@ -221,8 +224,7 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result, sql)
-    tables = pure.scan(ALTS_RE).flatten
+  def modify(sql, params, result, tables)
     tables.uniq!
     affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
     @entrance.with_write_lock do
