@@ -90,7 +90,8 @@ class Pgtk::PgsqlTask < Rake::TaskLib
         port = pool.acquire
         begin
           marker.bind('127.0.0.1', port)
-          TCPServer.new('127.0.0.1', port).close
+          TCPServer.new('0.0.0.0', port).close
+          probe(port)
         rescue SystemCallError => e
           pool.release(port)
           raise unless e.is_a?(Errno::EADDRINUSE)
@@ -103,6 +104,13 @@ class Pgtk::PgsqlTask < Rake::TaskLib
         return yield(port)
       end
     end
+  end
+
+  # A host with IPv6 enabled may already have a PostgreSQL listener on another address.
+  def probe(port)
+    TCPServer.new('::', port).close
+  rescue Errno::EAFNOSUPPORT, Errno::EADDRNOTAVAIL, Errno::EPROTONOSUPPORT
+    nil
   end
 
   def launch(local, home, stdout, port)
