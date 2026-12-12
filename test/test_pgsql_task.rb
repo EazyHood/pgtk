@@ -96,6 +96,19 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_reserves_ports_across_independent_pools
+    task = Pgtk::PgsqlTask.new(:port_reservations)
+    task.quiet = true
+    ports = []
+    task.__send__(:acquire) do |first|
+      ports << first
+      RandomPort::Pool.stub_const(:SINGLETON, RandomPort::Pool.new(start: first)) do
+        task.__send__(:acquire) { |second| ports << second }
+      end
+    end
+    assert_equal(2, ports.uniq.size)
+  end
+
   def test_not_quiet
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:p3) do |t|
