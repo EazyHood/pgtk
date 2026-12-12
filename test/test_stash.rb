@@ -43,6 +43,47 @@ end
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestStash < Pgtk::Test
+  def test_merge_target
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE merge_target (id integer PRIMARY KEY, label text NOT NULL)')
+      pool.exec("INSERT INTO merge_target VALUES (1, 'old')")
+      pool.exec('CREATE TABLE merge_source (id integer PRIMARY KEY, label text)')
+      pool.exec("INSERT INTO merge_source VALUES (1, 'new')")
+      cache = Pgtk::Stash.new(pool)
+      read = 'SELECT label FROM merge_target WHERE id = 1'
+      source = 'SELECT label FROM merge_source WHERE id = 1'
+      previous = cache.exec(read)
+      untouched = cache.exec(source)
+      assert_equal('old', previous.first.fetch('label'))
+      assert_equal('new', untouched.first.fetch('label'))
+      merge = 'merge into ONLY public."merge_target" AS t USING merge_source AS s ON t.id = s.id'
+      assert_raises(PG::NotNullViolation) { cache.exec("#{merge} WHEN MATCHED THEN UPDATE SET label = NULL") }
+      assert_same(previous, cache.exec(read))
+      cache.exec("#{merge} WHEN MATCHED THEN UPDATE SET label = s.label")
+      assert_equal('new', cache.exec(read).first.fetch('label'))
+      assert_same(untouched, cache.exec(source))
+      cache.exec("#{merge} WHEN MATCHED THEN DO NOTHING")
+      assert_equal(pool.exec(read), cache.exec(read))
+      cache.exec(
+        [
+          'MERGE INTO merge_target t USING merge_source s ON t.id = s.id',
+          "WHEN MATCHED THEN UPDATE SET label = 'batch';",
+          'MERGE INTO merge_source t USING merge_target s ON t.id = s.id WHEN MATCHED THEN DELETE'
+        ]
+      )
+      assert_equal('batch', cache.exec(read).first.fetch('label'))
+      assert_empty(cache.exec(source))
+      cache.exec(
+        "-- an application trace\nWITH incoming(id) AS (VALUES (1)) " \
+        'MERGE /* target /* nested */ comment */ INTO merge_target t USING incoming i ON t.id = i.id ' \
+        "WHEN MATCHED THEN UPDATE SET label = 'two  words'"
+      )
+      assert_equal('two  words', cache.exec(read).first.fetch('label'))
+      quoted = "SELECT 'MERGE INTO merge_source', $note$MERGE INTO merge_target$note$ FROM merge_target"
+      assert_same(cache.exec(quoted), cache.exec(quoted))
+    end
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(
