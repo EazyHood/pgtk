@@ -40,7 +40,7 @@ class TestRetry < Pgtk::Test
   end
 
   def test_retries_select_with_leading_sql_comments
-    sql = ["/* outer /* inner */ still outer */", "-- report\r\nSELECT 1 AS value"]
+    sql = ['/* outer /* inner */ still outer */', "-- report\r\nSELECT 1 AS value"]
     calls = []
     pool = Object.new
     pool.define_singleton_method(:exec) do |query|
@@ -52,7 +52,7 @@ class TestRetry < Pgtk::Test
     assert_equal([sql, sql], calls)
   end
 
-  def test_keeps_commented_writes_and_batches_out_of_retries
+  def test_commented_writes
     [
       "/* outer /* nested */ SELECT 1 */ UPDATE book SET title = 'new'",
       '-- no statement', '/* no closing delimiter', '/* report */ SELECT 1; DELETE FROM book',

@@ -102,7 +102,7 @@ class Pgtk::Retry
     begin
       @pool.exec(sql, *)
     rescue StandardError, Pgtk::Impatient::TooSlow => e
-      raise(e) unless query.strip.upcase.start_with?('SELECT') || commented_read?(query)
+      raise(e) unless query.strip.upcase.start_with?('SELECT') || annotated?(query)
       attempt += 1
       raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
       sleep(BACKOFFS[attempt - 1] || BACKOFFS.last) if e.is_a?(PG::ConnectionBad)
@@ -120,7 +120,8 @@ class Pgtk::Retry
 
   private
 
-  def commented_read?(query)
+  # Only plain annotated reads can be repeated after losing a response.
+  def annotated?(query)
     scan = StringScanner.new(query)
     loop do
       scan.skip(/\s+/)
@@ -133,8 +134,6 @@ class Pgtk::Retry
       end
     end
     return false unless scan.scan(/SELECT\b/i)
-    # Calls can change database state even inside a SELECT. Leave ambiguous
-    # expressions and batches to the caller after a lost response.
     !scan.rest.match?(/\(|;(?=.*\S)|\binto\b/im)
   end
 end
