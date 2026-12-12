@@ -120,9 +120,12 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
-      modify(pure, params, result)
+      modify(pure, params, result, SessionSettings.match?(sql) ? sql : pure)
+    elsif SessionSettings.match?(sql)
+      @pool.exec(sql, params, result)
     else
       select(pure, params, result)
     end
@@ -218,7 +221,7 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
+  def modify(pure, params, result, sql)
     tables = pure.scan(ALTS_RE).flatten
     tables.uniq!
     affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
@@ -226,7 +229,7 @@ class Pgtk::Stash
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
     begin
-      @pool.exec(pure, params, result).tap do
+      @pool.exec(sql, params, result).tap do
         now = Time.now
         @entrance.with_write_lock do
           affected.each do |t|
@@ -418,3 +421,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/session_settings'
