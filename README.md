@@ -249,28 +249,26 @@ end
 ```
 
 An excluded query runs with the session's existing timeout, which is
-30 seconds in the example above. Supply a regular expression to select
-the excluded queries.
+30 seconds in the example above. A cancellation from that session timeout
+raises `PG::QueryCanceled`. Supply a regular expression to select the
+excluded queries.
 
 ```ruby
 # Let SELECT and VACUUM use the connection's 30-second timeout.
 impatient = Pgtk::Impatient.new(pool, 2, /^SELECT/, /^VACUUM/)
 ```
 
-PostgreSQL enforces the deadline. Each non-excluded query runs in a small
-transaction that issues `SET LOCAL statement_timeout`, and PostgreSQL itself
-terminates the query at the deadline. This guarantees the server-side
-connection slot is freed even when the client cannot deliver a cancellation
-request — for example, behind a transaction-pool PgBouncer that does not
-forward client disconnects to in-flight server queries.
+PostgreSQL cancels the running statement at its server-side deadline even
+when the client cannot send a cancellation request. After a statement error,
+`Pgtk::Pool#transaction` attempts to roll back the transaction.
 
 Key features:
 
 1. Configurable timeout in seconds for each query
 1. Raises `Pgtk::Impatient::TooSlow` exception when timeout is exceeded
 1. Excluded queries retain the timeout configured for their session
-1. Sets PostgreSQL's `statement_timeout` per query and per transaction,
-   so timeouts are enforced server-side and orphan backends do not pile up
+1. Sets PostgreSQL's `statement_timeout` for the application's statement
+   and for statements inside an explicit transaction
 
 ## Query Caching with `Pgtk::Stash`
 
