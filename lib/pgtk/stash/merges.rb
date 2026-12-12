@@ -15,7 +15,10 @@ module Pgtk::Stash::Merges
     parts.each_index.filter_map do |i|
       next unless parts[i].casecmp?('merge') && parts[i + 1]&.casecmp?('into')
       i += 2
-      i += 1 if parts[i]&.casecmp?('only')
+      if parts[i]&.casecmp?('only')
+        i += 1
+        i += 1 if parts[i] == '('
+      end
       i += 2 while parts[i + 1] == '.'
       name = parts[i]
       next unless name && /\A(?:#{IDENT})\z/o.match?(name)

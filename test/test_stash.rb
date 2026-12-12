@@ -79,6 +79,11 @@ class TestStash < Pgtk::Test
         "WHEN MATCHED THEN UPDATE SET label = 'two  words'"
       )
       assert_equal('two  words', cache.exec(read).first.fetch('label'))
+      cache.exec(
+        'MERGE INTO ONLY (public.merge_target) AS t USING (VALUES (1)) AS s(id) ON t.id = s.id ' \
+        "WHEN MATCHED THEN UPDATE SET label = 'parenthesized'"
+      )
+      assert_equal('parenthesized', cache.exec(read).first.fetch('label'))
       quoted = "SELECT 'MERGE INTO merge_source', $note$MERGE INTO merge_target$note$ FROM merge_target"
       assert_same(cache.exec(quoted), cache.exec(quoted))
     end
