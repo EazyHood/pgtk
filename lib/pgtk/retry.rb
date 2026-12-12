@@ -52,8 +52,11 @@ require_relative 'pool/busy'
 # License:: MIT
 class Pgtk::Retry
   BACKOFFS = [0.05, 0.2, 1.0].freeze
-  SQL_TOKEN = /E'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'|"(?:[^"]|"")*"|[[:alpha:]_][[:alnum:]_$]*/im
-  private_constant :SQL_TOKEN
+  IDENT_START = /(?:[a-z_]|[^\x00-\x7f])/i
+  IDENT_PART = /(?:[a-z0-9_]|[^\x00-\x7f])/i
+  DOLLAR_TAG = /\$(?:#{IDENT_START}#{IDENT_PART}*)?\$/
+  SQL_TOKEN = /E'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'|"(?:[^"]|"")*"|#{IDENT_START}(?:#{IDENT_PART}|\$)*/im
+  private_constant :DOLLAR_TAG, :SQL_TOKEN, :IDENT_START, :IDENT_PART
 
   # Constructor.
   #
@@ -137,7 +140,7 @@ class Pgtk::Retry
       end
       return true if function && scan.peek(1) == '('
       return true if scan.match?(/U&"/i)
-      if (tag = scan.scan(/\$(?:[[:alpha:]_][[:alnum:]_]*)?\$/))
+      if (tag = scan.scan(DOLLAR_TAG))
         return true unless scan.skip_until(Regexp.new(Regexp.escape(tag)))
         function = false
       else

@@ -92,7 +92,7 @@ class TestRetry < Pgtk::Test
         assert_same(
           acknowledgement,
           assert_raises(PG::ConnectionBad) do
-            Pgtk::Retry.new(pool).exec("SELECT pg_catalog.\"setval\" /* reset */ ('shipment_no', 100)")
+            Pgtk::Retry.new(pool).exec("SELECT $🦊$--$🦊$, pg_catalog.\"setval\" /* reset */ ('shipment_no', 100)")
           end
         )
       end
