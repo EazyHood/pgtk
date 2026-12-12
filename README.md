@@ -24,11 +24,13 @@ you need to have
 [PostgreSQL](https://www.postgresql.org/),
 [Java 8+](https://java.com/en/download/), and
 [Maven 3.2+](https://maven.apache.org/) installed.
-In Ubuntu 16+ this should be enough:
+On Ubuntu 24.04 LTS, install the distribution's PostgreSQL packages and add
+the server tools to your shell's search path before running Rake:
 
 ```bash
-sudo apt-get install -y postgresql-10 postgresql-client-10
-sudo apt-get install -y default-jre maven
+sudo apt-get update
+sudo apt-get install -y postgresql postgresql-client libpq-dev default-jre maven
+export PATH="$(pg_config --bindir):$PATH"
 ```
 
 Then, add this to your [Gemfile](https://bundler.io/gemfile.html):
