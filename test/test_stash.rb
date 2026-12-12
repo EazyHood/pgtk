@@ -82,6 +82,43 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_tracks_commented_alter
+    fake_pool do |pool|
+      stash = cascade(pool)
+      read = 'SELECT * FROM assignments'
+      assert_equal([{ 'project' => '1' }], stash.exec(read))
+      literal = 'SELECT $label$; alter /* text */ table assignments$label$ AS title FROM assignments'
+      assert_same(stash.exec(literal), stash.exec(literal))
+      stash.exec(<<~SQL)
+        /* initial /* nested */ comment */ aLtEr /* deployment note */ TABLE
+        -- the following line names the child
+        assignments ADD COLUMN note TEXT DEFAULT 'two  words',
+        ADD FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE
+      SQL
+      assert_equal([{ 'project' => '1', 'note' => 'two  words' }], stash.exec(read))
+      stash.exec('DELETE FROM projects WHERE id = 1')
+      assert_empty(stash.exec(read))
+    end
+  end
+
+  def test_tracks_commented_creation
+    fake_pool do |pool|
+      stash = cascade(pool)
+      stash.transaction do |tx|
+        tx.exec(<<~SQL)
+          -- schema migration
+          CREATE -- the table and its constraint are created together
+          TABLE details (project INTEGER REFERENCES projects ON DELETE CASCADE)
+        SQL
+        tx.exec('INSERT INTO details VALUES (1)')
+      end
+      read = 'SELECT project FROM details'
+      assert_equal([{ 'project' => '1' }], stash.exec(read))
+      stash.exec('DELETE FROM projects WHERE id = 1')
+      assert_empty(stash.exec(read))
+    end
+  end
+
   def test_discards_rolled_back_cascade
     fake_pool do |pool|
       stash = cascade(pool)
