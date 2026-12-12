@@ -40,7 +40,7 @@ class TestPgsqlTask < Pgtk::Test
       task.yaml = File.join(root, '.', 'pgsql')
       task.stub(:detect, true) do
         task.stub(:acquire, -> { flunk('An invalid configuration must not allocate a port') }) do
-          assert_includes(assert_raises(ArgumentError) { Rake::Task[:invalid_yaml_home].invoke }.message, task.dir)
+          assert_includes(assert_raises(ArgumentError) { Rake::Task[:invalid_yaml_home].invoke }.message, task.yaml)
         end
       end
       refute_path_exists(task.dir)
@@ -54,9 +54,26 @@ class TestPgsqlTask < Pgtk::Test
       task.yaml = File.join(task.dir, 'cfg.yml')
       task.fresh = true
       task.quiet = true
-      FileUtils.mkdir_p(task.yaml)
+      FileUtils.mkdir_p(task.dir)
+      File.write(task.yaml, 'previous configuration')
       Rake::Task[:fresh_yaml_child].invoke
       assert_equal(task.dbname, YAML.load_file(task.yaml).fetch('pgsql').fetch('dbname'))
+    end
+  end
+
+  def test_preserves_database_directory
+    Dir.mktmpdir do |root|
+      task = Pgtk::PgsqlTask.new(:invalid_yaml_base)
+      task.dir = File.join(root, 'pgsql')
+      task.yaml = File.join(task.dir, 'base')
+      task.fresh = true
+      FileUtils.mkdir_p(task.yaml)
+      marker = File.join(task.yaml, 'previous')
+      File.write(marker, 'existing data')
+      task.stub(:detect, true) do
+        assert_includes(assert_raises(ArgumentError) { Rake::Task[:invalid_yaml_base].invoke }.message, task.yaml)
+      end
+      assert_equal('existing data', File.read(marker))
     end
   end
 
