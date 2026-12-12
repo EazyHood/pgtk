@@ -56,7 +56,8 @@ class TestRetry < Pgtk::Test
     [
       "/* outer /* nested */ SELECT 1 */ UPDATE book SET title = 'new'",
       '-- no statement', '/* no closing delimiter', '/* report */ SELECT 1; DELETE FROM book',
-      '/* report */ SELECT 1 INTO report', "/* allocate */ SELECT nextval('ticket')"
+      '/* report */ SELECT 1 INTO report', "/* allocate */ SELECT nextval('ticket')",
+      '/* update totals */ SELECT app.refresh_totals()'
     ].each do |query|
       calls = 0
       pool = Object.new

@@ -133,8 +133,9 @@ class Pgtk::Retry
       end
     end
     return false unless scan.scan(/SELECT\b/i)
-    # Do not opt annotated writes, batches or sequence changes into replay.
-    !scan.rest.match?(/;(?=.*\S)|\b(?:into|nextval|setval)\b/im)
+    # Calls can change database state even inside a SELECT. Leave ambiguous
+    # expressions and batches to the caller after a lost response.
+    !scan.rest.match?(/\(|;(?=.*\S)|\binto\b/im)
   end
 end
 
