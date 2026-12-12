@@ -6,6 +6,7 @@
 require 'strscan'
 require_relative '../pgtk'
 require_relative 'impatient'
+require_relative 'pool/busy'
 
 # Retry is a decorator for Pool that automatically retries failed SELECT queries.
 # It provides fault tolerance for transient database errors by retrying read-only
@@ -105,7 +106,7 @@ class Pgtk::Retry
       @pool.exec(sql, *)
     rescue StandardError, Pgtk::Impatient::TooSlow => e
       raise(e) unless query.strip.upcase.start_with?('SELECT')
-      raise(e) if sequence?(query)
+      raise(e) if !e.is_a?(Pgtk::Pool::Busy) && sequence?(query)
       attempt += 1
       raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
       sleep(BACKOFFS[attempt - 1] || BACKOFFS.last) if e.is_a?(PG::ConnectionBad)

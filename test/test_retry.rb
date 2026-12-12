@@ -126,6 +126,18 @@ class TestRetry < Pgtk::Test
     assert_equal([query], calls)
   end
 
+  def test_retries_sequence_after_busy_checkout
+    attempts = 0
+    pool = Object.new
+    pool.define_singleton_method(:exec) do |_sql|
+      attempts += 1
+      raise(Pgtk::Pool::Busy, 'checkout timed out') if attempts == 1
+      '101'
+    end
+    assert_equal('101', Pgtk::Retry.new(pool).exec("SELECT nextval('shipment_no')"))
+    assert_equal(2, attempts)
+  end
+
   def test_does_not_retry_insert
     fake_pool do |_pool|
       counter = 0
