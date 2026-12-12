@@ -74,7 +74,7 @@ class TestStash < Pgtk::Test
       assert_includes(stash.dump, ordinary)
       stash.exec('update settings_test set value = current_setting($1)', [name])
       assert_equal('first', stash.exec(ordinary).first['value'])
-      tagged = "SELECT $ñtag$'$ñtag$ AS label, current_setting($1) AS value FROM settings_test"
+      tagged = "SELECT $😀$'$😀$ AS label, current_setting($1) AS value FROM settings_test"
       assert_equal('first', stash.exec(tagged, [name]).first['value'])
       stash.exec("SET application_name = 'changed'")
       assert_equal('changed', stash.exec(tagged, [name]).first['value'])

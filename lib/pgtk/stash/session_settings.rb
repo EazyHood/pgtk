@@ -13,7 +13,7 @@ module Pgtk::Stash::SessionSettings
   def self.match?(sql)
     return true if COMMAND.match?(sql)
     return false unless FUNCTION.match?(sql) || %r{\A\s*(?:--|/\*)}.match?(sql) || /\bU&"/i.match?(sql)
-    return true if /\bU&"|\\|\$[[:word:]]*\$/i.match?(sql) || sql.scan('/*').size > 1
+    return true if /\bU&"|\\|\$(?:\$|[a-z_]|[^[:ascii:]])/i.match?(sql) || sql.scan('/*').size > 1
     code =
       sql.gsub(TOKEN) do |token|
         token.match?(/\A"(?:current_setting|set_config)"\z/i) ? token[1...-1] : ' '
