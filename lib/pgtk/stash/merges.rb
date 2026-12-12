@@ -11,6 +11,7 @@ module Pgtk::Stash::Merges
   private_constant :IDENT
 
   def self.targets(sql)
+    return [] unless /\bmerge\b/i.match?(sql)
     parts = tokens(sql)
     parts.each_index.filter_map do |i|
       next unless parts[i].casecmp?('merge') && parts[i + 1]&.casecmp?('into')
@@ -21,9 +22,16 @@ module Pgtk::Stash::Merges
       end
       i += 2 while parts[i + 1] == '.'
       name = parts[i]
-      next unless name && /\A(?:#{IDENT})\z/o.match?(name)
+      next :all unless name && /\A(?:#{IDENT})\z/o.match?(name)
+      next :all if name.casecmp?('u') && parts[i + 1] == '&'
       name.start_with?('"') ? name[1...-1].gsub('""', '"') : name.downcase
     end
+  end
+
+  # Invalidate the cache when PostgreSQL must interpret the target name through Unicode escapes.
+  def self.expire(stash, now)
+    stash[:table_mod][:all] = (stash[:table_mod][:all] || 0) + 1
+    stash[:queries].each_value { |entries| entries.each_value { |entry| entry[:stale] = now } }
   end
 
   def self.tokens(sql)

@@ -121,10 +121,8 @@ class Pgtk::Stash
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
     sql = query.is_a?(Array) ? query.join(' ') : query
-    if /\bmerge\b/i.match?(sql)
-      targets = Merges.targets(sql)
-      return modify(sql, params, result, targets) unless targets.empty?
-    end
+    targets = Merges.targets(sql)
+    return modify(sql, params, result, targets) unless targets.empty?
     pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
@@ -236,13 +234,12 @@ class Pgtk::Stash
         @entrance.with_write_lock do
           affected.each do |t|
             @stash[:table_inflight][t] -= 1
+            next Merges.expire(@stash, now) if t == :all
             old = @stash[:table_mod][t]
             stamp = old && old > now ? old : now
             @stash[:table_mod][t] = stamp
             @stash[:tables][t]&.each do |q|
-              @stash[:queries][q]&.each_key do |key|
-                @stash[:queries][q][key][:stale] = stamp
-              end
+              @stash[:queries][q]&.each_value { |entry| entry[:stale] = stamp }
             end
           end
         end
@@ -261,7 +258,7 @@ class Pgtk::Stash
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
-      marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+      marks = (tables + [:all]).to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
@@ -278,7 +275,7 @@ class Pgtk::Stash
       end
       @stash[:queries][pure] ||= {}
       existing = @stash[:queries][pure][key]
-      stillborn = tables.any? { |t| (cur = @stash[:table_mod][t]) && cur != marks[t] }
+      stillborn = marks.any? { |t, mark| (cur = @stash[:table_mod][t]) && cur != mark }
       entry = { ret:, params:, result:, used: Time.now }
       entry[:stale] =
         if existing && existing[:stale]
@@ -398,7 +395,7 @@ class Pgtk::Stash
     pinned = nil
     snapshot =
       @entrance.with_read_lock do
-        pinned = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+        pinned = (tables + [:all]).to_h { |t| [t, @stash[:table_mod][t]] }
         @stash[:queries][query]&.filter_map do |k, h|
           next unless h[:stale]
           next if h[:stale] > Time.now - @delay
@@ -415,7 +412,7 @@ class Pgtk::Stash
           next unless h
           next unless h[:stale] == mark
           next if pinned.any? { |t, m| @stash[:table_mod][t] != m }
-          next if tables.any? { |t| (@stash[:table_inflight][t] || 0).positive? }
+          next if pinned.each_key.any? { |t| (@stash[:table_inflight][t] || 0).positive? }
           h[:ret] = ret
           h.delete(:stale)
         end
