@@ -7,8 +7,8 @@ require_relative '../../pgtk'
 
 class Pgtk::Stash; end
 
-# PostgreSQL routines can change arbitrary tables and may commit part of
-# their work before reporting an error. Keep those reads out of the cache.
+# Routines and prepared statements can change arbitrary tables and commit
+# work before reporting an error. Keep their commands out of the read cache.
 module Pgtk::Stash::Procedures
   HIDDEN = %r{
     (?<![[:alnum:]_$[:^ascii:]])[eE]'(?:''|\\.|[^'\\])*' | '(?:''|[^'])*' | "(?:""|[^"])*" |
@@ -45,8 +45,8 @@ module Pgtk::Stash::Procedures
   private
 
   def procedural?(sql)
-    return false unless /\b(?:CALL|DO)\b/i.match?(sql)
-    /(?:\A|;)\s*(?:CALL|DO)\b/i.match?(
+    return false unless /\b(?:CALL|DO|PREPARE|EXECUTE|DEALLOCATE)\b/i.match?(sql)
+    /(?:\A|;)\s*(?:CALL|DO|PREPARE|EXECUTE|DEALLOCATE)\b/i.match?(
       sql.gsub(HIDDEN) { |token| token.start_with?('--', '/*') ? ' ' : '?' }
     )
   end
