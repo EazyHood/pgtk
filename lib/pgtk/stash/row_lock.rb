@@ -3,6 +3,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
+
 # Separate row-lock clauses from literal data, comments and actual writes.
 module Pgtk::Stash::RowLock
   FOR = /(?<![[:alnum:]_$])for(?![[:alnum:]_$])/i
