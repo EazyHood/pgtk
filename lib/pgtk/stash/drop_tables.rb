@@ -4,6 +4,9 @@
 # SPDX-License-Identifier: MIT
 
 require 'strscan'
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
 
 # Identify every relation named by a PostgreSQL DROP TABLE statement.
 module Pgtk::Stash::DropTables
