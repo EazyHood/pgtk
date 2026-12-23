@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require 'English'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'English'
 require 'cgi'
 require 'pg'
 require 'qbash'
@@ -71,6 +71,9 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     if @docker == :always && !docker
       raise(ArgumentError, 'You cannot force Docker to run, because it is not installed locally')
     end
+    if @docker == :never && !local
+      raise(ArgumentError, 'Local PostgreSQL is required when Docker is disabled')
+    end
     raise(ArgumentError, "Option 'dir' is mandatory") unless @dir
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
   end
@@ -130,7 +133,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       "-e POSTGRES_DB=#{Shellwords.escape(@dbname)}",
       '--detach',
       '--rm',
-      'postgres:18.1',
+      'postgres:18.7',
       @config.map { |k, v| "-c #{Shellwords.escape("#{k}=#{v}")}" },
       stdout:
     ).scan(/[a-f0-9]+\Z/).first
@@ -189,7 +192,14 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       puts("PostgreSQL killed in PID #{pid}") unless @quiet
     end
     begin
-      WaitUtil.wait_for_service('PG in local', 'localhost', port, timeout_sec: 10, delay_sec: 0.1)
+      WaitUtil.wait_for_condition('PG in local', timeout_sec: 10, delay_sec: 0.1) do
+        PG.connect(
+          host: 'localhost', port:, user: @user, password: @password, dbname: 'postgres', connect_timeout: 1
+        ).close
+        true
+      rescue PG::Error
+        false
+      end
     rescue WaitUtil::TimeoutError => e
       puts("+ #{cmd}")
       puts("stdout:\n#{File.read(File.join(home, 'stdout.txt'))}")

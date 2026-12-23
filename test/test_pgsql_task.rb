@@ -14,6 +14,24 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestPgsqlTask < Pgtk::Test
+  def test_rejects_missing_local_postgresql
+    Dir.mktmpdir do |dir|
+      home = File.join(dir, 'pgsql')
+      Dir.mkdir(home)
+      task = Pgtk::PgsqlTask.new(:requires_local_postgres)
+      task.dir = home
+      task.yaml = File.join(dir, 'config.yml')
+      task.docker = :never
+      task.fresh = true
+      task.stub(:detect, ->(backend) { backend == :docker }) do
+        task.stub(:acquire, -> { flunk('port allocation should follow backend validation') }) do
+          assert_raises(ArgumentError) { task.__send__(:run) }
+        end
+      end
+      assert_path_exists(home)
+    end
+  end
+
   def test_docker_waits_for_database_connection
     task = Pgtk::PgsqlTask.new(:docker_readiness)
     connection = Minitest::Mock.new
@@ -37,6 +55,44 @@ class TestPgsqlTask < Pgtk::Test
     assert_equal(2, attempts.size)
     assert_equal(
       { host: 'localhost', port: 54_321, user: 'test', password: 'test', dbname: 'test', connect_timeout: 1 },
+      attempts.last
+    )
+    connection.verify
+  end
+
+  def test_local_waits_for_database_connection
+    task = Pgtk::PgsqlTask.new(:local_readiness)
+    connection = Minitest::Mock.new
+    connection.expect(:close, nil)
+    attempts = []
+    connect =
+      lambda do |**options|
+        attempts << options
+        raise(PG::ConnectionBad, 'the database system is starting up') if attempts.size == 1
+        connection
+      end
+    Dir.mktmpdir do |dir|
+      task.dir = dir
+      command =
+        lambda do |*args, **_options|
+          assert_equal(2, attempts.size) if args.first == 'createdb'
+          ''
+        end
+      task.stub(:qbash, command) do
+        task.stub(:at_exit, ->(&block) {}) do
+          Process.stub(:spawn, 123) do
+            PG.stub(:connect, connect) do
+              WaitUtil.stub(:wait_for_service, nil) do
+                assert_equal(123, task.__send__(:localize, dir, nil, 54_321))
+              end
+            end
+          end
+        end
+      end
+    end
+    assert_equal(2, attempts.size)
+    assert_equal(
+      { host: 'localhost', port: 54_321, user: 'test', password: 'test', dbname: 'postgres', connect_timeout: 1 },
       attempts.last
     )
     connection.verify
