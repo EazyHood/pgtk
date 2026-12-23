@@ -4,6 +4,9 @@
 # SPDX-License-Identifier: MIT
 
 require 'strscan'
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
 
 # Locate the target of each MERGE command, including commands following WITH or another statement.
 module Pgtk::Stash::Merges
