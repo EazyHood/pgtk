@@ -51,7 +51,7 @@ class TestStashRefresh < Pgtk::Test
       stash = Pgtk::Stash.new(pool)
       assert_equal('1', stash.exec(READ).first.fetch('n'))
       pool.exec("INSERT INTO book (title) VALUES ('second')")
-      stash.exec('REFRESH MATERIALIZED VIEW U&"ledg\0065r".U&"repor!0074" /*escape*/ UESCAPE \'!\'')
+      stash.exec('REFRESH MATERIALIZED VIEW U&"ledg\0065r".U&"repo!0072!0074" /*escape*/ UESCAPE \'!\'')
       assert_equal('2', stash.exec(READ).first.fetch('n'))
       pool.exec("INSERT INTO book (title) VALUES ('third')")
       stash.exec('REFRESH MATERIALIZED VIEW U&"repo\+000072t"')
