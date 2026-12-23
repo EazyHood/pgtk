@@ -28,7 +28,7 @@ class Pgtk::Stash
     def modify(sql, params, result, schema: nil)
       tables = (schema || sql).scan(ALTS_RE).flatten
       tables.map!(&:downcase)
-      tables.uniq!
+      tables = related(tables)
       inflight = affected(tables)
       @entrance.with_write_lock do
         inflight.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
@@ -65,7 +65,7 @@ class Pgtk::Stash
       return tables if tables.empty? || !revision
       snapshot = @cascades
       snapshot = cascade!(revision) unless snapshot && snapshot.first == revision
-      (tables + tables.flat_map { |t| snapshot.last.fetch(t, []) }).uniq
+      tables | related(tables.flat_map { |t| snapshot.last.fetch(t, []) })
     end
 
     def invalidate(tables)

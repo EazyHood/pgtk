@@ -9,6 +9,7 @@ require 'loog'
 require 'tago'
 require_relative '../pgtk'
 require_relative 'stash/invalidation'
+require_relative 'stash_inheritance'
 
 # Database query cache implementation.
 #
@@ -41,9 +42,8 @@ class Pgtk::Stash
   ALTS_RE = Regexp.new("(?<=^|[\\s;])(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)", Regexp::IGNORECASE)
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
-  SEPARATOR = ' --%*@#~($-- '
 
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE
 
   # Initialize a new Stash with query caching.
   #
@@ -81,6 +81,7 @@ class Pgtk::Stash
     @stash = stash
     @stash[:table_mod] ||= {}
     @stash[:table_inflight] ||= {}
+    @stash[:inheritance] ||= {}
     @loog = loog
     @entrance = entrance
     @changes = changes
@@ -102,6 +103,7 @@ class Pgtk::Stash
     @pool.start!
     @entrance.with_write_lock { @stash[:schema_revision] ||= 0 }
     cascade!
+    inheritance!
     launch!
   end
 
@@ -237,7 +239,7 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
-    key = params.join(SEPARATOR)
+    key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten
