@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash_inheritance'
 
 # Database query cache implementation.
 #
@@ -40,9 +41,7 @@ class Pgtk::Stash
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
 
-  SEPARATOR = ' --%*@#~($-- '
-
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :SETTING_TARGET_RE, :READS_RE, :SEPARATOR
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :SETTING_TARGET_RE, :READS_RE
 
   # Initialize a new Stash with query caching.
   #
@@ -78,6 +77,7 @@ class Pgtk::Stash
     @stash = stash
     @stash[:table_mod] ||= {}
     @stash[:table_inflight] ||= {}
+    @stash[:inheritance] ||= {}
     @loog = loog
     @entrance = entrance
     @refill = refill
@@ -96,6 +96,7 @@ class Pgtk::Stash
   def start!
     @pool.start!
     cascade!
+    inheritance!
     launch!
   end
 
@@ -126,12 +127,10 @@ class Pgtk::Stash
     if SessionSettings.match?(sql)
       tables = pure.scan(SETTING_TARGET_RE).map { |(name)| name.downcase }
       return @pool.exec(sql, params, result) if tables.empty?
-      modify(sql, params, result, tables)
-    elsif MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
-      modify(pure, params, result, pure.scan(ALTS_RE).flatten)
-    else
-      select(pure, params, result)
+      return modify(sql, params, result, tables)
     end
+    return modify(pure, params, result) if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
+    select(pure, params, result)
   end
 
   # Execute a database transaction.
@@ -224,9 +223,9 @@ class Pgtk::Stash
     items
   end
 
-  def modify(sql, params, result, tables)
-    tables.uniq!
-    affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
+  def modify(sql, params, result, tables = sql.scan(ALTS_RE).flatten)
+    tables = related(tables)
+    affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
@@ -256,7 +255,7 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
-    key = params.join(SEPARATOR)
+    key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten
