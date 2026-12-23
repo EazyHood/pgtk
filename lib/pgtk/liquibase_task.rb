@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require 'English'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'English'
 require 'donce'
 require 'loog'
 require 'os'
@@ -32,7 +32,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     @quiet = false
     @contexts = ''
     @liquibase = '3.2.2'
-    @postgresql = '42.7.0'
+    @postgresql = '42.7.15'
     desc('Deploy Liquibase changes to the running PostgreSQL server') unless ::Rake.application.last_description
     task(name, *args) do |_, task_args|
       RakeFileUtils.verbose(true) do
@@ -156,7 +156,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
 
   def dockerdump(yml, host, password)
     donce(
-      image: 'postgres:18.1',
+      image: 'postgres:18.7',
       args: OS.mac? ? '' : '--network=host',
       env: { 'PGPASSWORD' => password },
       command: [
