@@ -3,6 +3,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
+
 # Identify the relations whose writes invalidate cached PostgreSQL reads.
 module Pgtk::Stash::Dependencies
   MODS = %w[INSERT DELETE UPDATE LOCK VACUUM TRANSACTION COMMIT ROLLBACK REINDEX TRUNCATE CREATE ALTER DROP SET].freeze
