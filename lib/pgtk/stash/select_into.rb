@@ -4,6 +4,9 @@
 # SPDX-License-Identifier: MIT
 
 require 'strscan'
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
 
 # Find the relations created by SELECT INTO, including SELECT inside WITH.
 module Pgtk::Stash::SelectInto
