@@ -3,6 +3,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
+
 # Invalidate cached relations removed or rebound by a PostgreSQL schema drop.
 module Pgtk::Stash::SchemaDrop
   HIDDEN = %r{
