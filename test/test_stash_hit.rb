@@ -61,7 +61,7 @@ class TestStashHit < Pgtk::Test
         end
       entrance.stub(:with_write_lock, replace) { assert_same(original, stash.exec(query)) }
       refute_same(original, replacement)
-      assert_equal(1, data[:queries][query][''][:popularity])
+      assert_equal(1, data[:queries][query][[]][:popularity])
     end
   end
 
