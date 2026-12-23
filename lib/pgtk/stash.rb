@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash_inheritance'
 
 # Database query cache implementation.
 #
@@ -29,10 +30,6 @@ require_relative '../pgtk'
 # Copyright:: Copyright (c) 2019-2026 Yegor Bugayenko
 # License:: MIT
 class Pgtk::Stash
-  SEPARATOR = ' --%*@#~($-- '
-
-  private_constant :SEPARATOR
-
   # Initialize a new Stash with query caching.
   #
   # Set any of the intervals to nil to disable the cron.
@@ -67,6 +64,7 @@ class Pgtk::Stash
     @stash = stash
     @stash[:table_mod] ||= {}
     @stash[:table_inflight] ||= {}
+    @stash[:inheritance] ||= {}
     @loog = loog
     @entrance = entrance
     @refill = refill
@@ -85,6 +83,7 @@ class Pgtk::Stash
   def start!
     @pool.start!
     cascade!
+    inheritance!
     launch!
   end
 
@@ -210,8 +209,8 @@ class Pgtk::Stash
   end
 
   def modify(pure, params, result)
-    tables = Dependencies.writes(pure)
-    affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
+    tables = related(Dependencies.writes(pure))
+    affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
@@ -241,7 +240,7 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
-    key = params.join(SEPARATOR)
+    key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = Dependencies.reads(pure)
