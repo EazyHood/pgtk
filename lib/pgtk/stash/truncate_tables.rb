@@ -4,6 +4,9 @@
 # SPDX-License-Identifier: MIT
 
 require 'strscan'
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
 
 # Names of the explicit relation targets in PostgreSQL TRUNCATE.
 module Pgtk::Stash::TruncateTables
