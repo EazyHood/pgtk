@@ -3,6 +3,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
+
 # A database transaction has its own view of the rows. Its reads and writes
 # must reach the same connection until PostgreSQL commits or rolls them back.
 class Pgtk::Stash::Txn < Pgtk::Stash
