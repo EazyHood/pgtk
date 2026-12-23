@@ -7,8 +7,8 @@ class Pgtk::Stash
   private
 
   def modify(pure, params, result, views = nil)
-    tables = views || pure.scan(ALTS_RE).flatten
-    affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
+    tables = related(views || pure.scan(ALTS_RE).flatten)
+    affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
