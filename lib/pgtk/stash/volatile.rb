@@ -3,6 +3,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
+
 # PostgreSQL clock and random expressions that can change without a table write.
 module Pgtk::Stash::Volatile
   CLOCK = /current_timestamp|current_date|current_time|localtimestamp|localtime/i
