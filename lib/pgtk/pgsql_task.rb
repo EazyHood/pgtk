@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require 'English'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'English'
 require 'cgi'
 require 'pg'
 require 'qbash'
@@ -79,6 +79,9 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     raise(IOError, 'Failed to find either PostgreSQL or Docker') unless local || docker
     if @docker == :always && !docker
       raise(ArgumentError, 'You cannot force Docker to run, because it is not installed locally')
+    end
+    if @docker == :never && !local
+      raise(ArgumentError, 'Local PostgreSQL is required when Docker is disabled')
     end
     raise(ArgumentError, "Option 'dir' is mandatory") unless @dir
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
