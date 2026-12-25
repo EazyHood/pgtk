@@ -88,6 +88,7 @@ class TestLiquibaseTask < Pgtk::Test
         task.yaml = file
         task.liquibase = '4.25.1'
         task.schema = schema
+        task.docker = ENV['GITHUB_WORKFLOW'] == 'docker' ? :always : :maybe
         task.quiet = true
       end
       Rake::Task[:tenant].invoke
