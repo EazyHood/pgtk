@@ -33,10 +33,51 @@ class TestStashReadKeywords < Pgtk::Test
       stash = Pgtk::Stash.new(pool)
       read = 'SELECT title FROM book'
       assert_equal('original', stash.exec(read).first.fetch('title'))
-      stash.exec("SELECT ' UPDATE book '; UPDATE book SET title = 'changed'")
+      pool.exec('CREATE TABLE bird (id int)')
+      birds = stash.exec('SELECT id FROM bird')
+      assert_empty(birds)
+      stash.exec("SELECT ' UPDATE bird '; UPDATE book SET title = 'changed'")
+      assert_same(birds, stash.exec('SELECT id FROM bird'))
       assert_equal('changed', stash.exec(read).first.fetch('title'))
       constant = "SELECT ' DELETE FROM book  ' AS note"
       assert_equal(pool.exec(constant), stash.exec(constant))
+    end
+  end
+
+  def test_preserves_the_line_break_before_an_update
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('original')")
+      pool.exec('CREATE TABLE bird (id int)')
+      stash = Pgtk::Stash.new(pool)
+      birds = stash.exec('SELECT id FROM bird')
+      assert_empty(birds)
+      titles = 'SELECT title FROM book'
+      assert_equal('original', stash.exec(titles).first.fetch('title'))
+      stash.exec("SELECT 1; -- UPDATE bird\nUPDATE book SET title = 'changed'")
+      assert_equal('changed', stash.exec(titles).first.fetch('title'))
+      assert_same(birds, stash.exec('SELECT id FROM bird'))
+    end
+  end
+
+  def test_excludes_comments_from_invalidation
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE label (id int)')
+      stash = Pgtk::Stash.new(pool)
+      books = stash.exec('SELECT title FROM book')
+      assert_empty(books)
+      stash.exec('SELECT count(*) FROM label /* UPDATE book */')
+      assert_same(books, stash.exec('SELECT title FROM book'))
+    end
+  end
+
+  def test_reloads_table_operands
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE label (id int)')
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT id FROM book /* UPDATE bird */ UNION ALL TABLE label'
+      assert_empty(stash.exec(query))
+      stash.exec('INSERT INTO label VALUES (42)')
+      assert_equal([{ 'id' => '42' }], stash.exec(query))
     end
   end
 

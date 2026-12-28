@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash_inheritance'
 
 # Database query cache implementation.
 #
@@ -35,13 +36,11 @@ class Pgtk::Stash
   IDENT = '[a-z_][a-z0-9_]*'
 
   ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
-  ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
+  ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)", Regexp::IGNORECASE)
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
 
-  SEPARATOR = ' --%*@#~($-- '
-
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE
 
   # Initialize a new Stash with query caching.
   #
@@ -77,6 +76,7 @@ class Pgtk::Stash
     @stash = stash
     @stash[:table_mod] ||= {}
     @stash[:table_inflight] ||= {}
+    @stash[:inheritance] ||= {}
     @loog = loog
     @entrance = entrance
     @refill = refill
@@ -95,6 +95,7 @@ class Pgtk::Stash
   def start!
     @pool.start!
     cascade!
+    inheritance!
     launch!
   end
 
@@ -122,15 +123,13 @@ class Pgtk::Stash
   def exec(query, params = [], result = 0)
     sql = query.is_a?(Array) ? query.join(' ') : query
     pure = sql.gsub(/\s+/, ' ').strip
-    if MODS_RE.match?(pure) && (visible = ReadStatement.code(sql))
-      return @pool.exec(sql, params, result) unless ReadStatement.tracked?(visible, sql, READS_RE)
-      return select(sql, params, result)
+    unless MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(|\btable\b|;\s*\S/i.match?(pure)
+      return select(pure, params, result)
     end
-    if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
-      modify(pure, params, result)
-    else
-      select(pure, params, result)
-    end
+    visible = ReadStatement.code(sql)
+    return modify(sql, params, result, visible || pure) unless visible && ReadStatement.plain?(visible)
+    return @pool.exec(sql, params, result) unless ReadStatement.tracked?(visible, sql, READS_RE)
+    select(sql, params, result)
   end
 
   # Execute a database transaction.
@@ -223,15 +222,14 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
-    tables = pure.scan(ALTS_RE).flatten
-    tables.uniq!
-    affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
+  def modify(sql, params, result, visible)
+    tables = related(visible.gsub(/[;\s]+/, ' ').scan(ALTS_RE).map { |name| name.first.downcase })
+    affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
     begin
-      @pool.exec(pure, params, result).tap do
+      @pool.exec(sql, params, result).tap do
         now = Time.now
         @entrance.with_write_lock do
           affected.each do |t|
@@ -256,7 +254,7 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
-    key = params.join(SEPARATOR)
+    key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten

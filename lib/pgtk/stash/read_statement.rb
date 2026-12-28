@@ -30,14 +30,17 @@ module Pgtk::Stash::ReadStatement
         visible << (scan.scan(BOUNDARY) || scan.getch)
       end
     end
-    return unless /\A\s*SELECT\b/i.match?(visible)
-    return if COMMAND.match?(visible) || /;\s*\S|\(/.match?(visible)
     visible
+  end
+
+  def self.plain?(visible)
+    /\A\s*SELECT\b/i.match?(visible) && !COMMAND.match?(visible) && !/;\s*\S|\(/.match?(visible)
   end
 
   # The legacy cache and background refiller both recover dependencies with
   # the same expression. Route a read to the server if any source is omitted.
   def self.tracked?(visible, original, reads)
+    return false if /\btable\b/i.match?(visible)
     sources = visible.scan(reads).flatten
     return false if sources.empty? || Set.new(sources) != Set.new(original.scan(reads), &:first)
     return false unless visible.scan(/\b(?:from|join)\b/i).size == sources.size
