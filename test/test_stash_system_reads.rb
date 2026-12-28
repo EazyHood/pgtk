@@ -18,6 +18,9 @@ class TestStashSystemReads < Pgtk::Test
       end
       stash = Pgtk::Stash.new(pool, entrance: lock)
       queries = [
+        '(SELECT pg_backend_pid())',
+        'WITH x AS (SELECT 1) SELECT pg_backend_pid()',
+        'WITH x AS (SELECT 1) SELECT pg_catalog.pg_backend_pid()',
         'SELECT pg_backend_pid() AS value',
         'select (pg_catalog.PG_BACKEND_PID ()) AS value',
         'SELECT pg_catalog."pg_backend_pid"() AS value',
@@ -26,10 +29,22 @@ class TestStashSystemReads < Pgtk::Test
       ]
       queries.each do |sql|
         first = stash.exec(sql)
-        assert_operator(Integer(first.first.fetch('value'), 10), :>, 0)
+        assert_operator(Integer(first.first.values.first, 10), :>, 0)
         refute_same(first, stash.exec(sql))
       end
       assert_empty(calls)
+    end
+  end
+
+  def test_detects_writes_after_system_calls
+    statements = [
+      "insert into book (title) values ('one')",
+      "update book set title = 'one'",
+      'delete from book',
+      'merge into book using x on true when matched then delete'
+    ]
+    statements.each do |sql|
+      assert_equal(:modify, Pgtk::Stash::SystemCalls.route("WITH x AS (SELECT pg_backend_pid()) #{sql}"))
     end
   end
 

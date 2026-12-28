@@ -5,6 +5,10 @@
 
 require 'strscan'
 
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
+
 # Recognize SELECTs that call PostgreSQL status functions without taking a writer lock.
 module Pgtk::Stash::SystemCalls
   FUNCTION = /\A"?pg_[[:alnum:]_]+"?\z/i
@@ -13,15 +17,22 @@ module Pgtk::Stash::SystemCalls
   def self.route(sql)
     return unless /\bpg_[[:alnum:]_]+/i.match?(sql)
     scan = StringScanner.new(sql)
-    unless token(scan)&.casecmp?('select')
+    first = token(scan)
+    first = token(scan) while first == '('
+    cte = first&.casecmp?('with')
+    unless cte || first&.casecmp?('select')
       return :modify if /(^|\s)pg_[a-z_]+\(/.match?(sql)
       return
     end
     previous = ''
+    route = nil
     while (word = token(scan))
-      return :read if word == '(' && FUNCTION.match?(previous)
+      return :modify if cte && /\A(?:INSERT|UPDATE|DELETE|MERGE)\z/i.match?(word)
+      next if route
+      route = :read if word == '(' && FUNCTION.match?(previous)
       previous = word
     end
+    route
   end
 
   def self.token(scan)
