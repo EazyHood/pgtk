@@ -37,11 +37,31 @@ class TestStashTableFunctions < Pgtk::Test
       stash = Pgtk::Stash.new(pool)
       queries = [
         'SELECT total FROM book CROSS JOIN LATERAL public.review_count(book.id)',
-        'SELECT total FROM book AS source, public.review_count(source.id)'
+        'SELECT total FROM book AS source, public.review_count(source.id)',
+        'SELECT total FROM (SELECT id FROM book WHERE id > 0) AS b, public.review_count(b.id)',
+        'WITH b AS (SELECT id FROM book) SELECT total FROM b CROSS JOIN LATERAL public.review_count(b.id)'
       ]
       queries.each { |query| assert_equal([{ 'total' => '0' }], stash.exec(query)) }
       stash.exec('INSERT INTO review (book_id) VALUES (1)')
       queries.each { |query| assert_equal([{ 'total' => '1' }], stash.exec(query)) }
+    end
+  end
+
+  def test_tracks_the_write_after_a_writable_cte
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE review (book_id integer)')
+      pool.exec("INSERT INTO book (title) VALUES ('before')")
+      stash = Pgtk::Stash.new(pool)
+      titles = 'SELECT title FROM book'
+      reviews = 'SELECT book_id FROM review'
+      assert_equal('before', stash.exec(titles).first['title'])
+      assert_empty(stash.exec(reviews))
+      stash.exec(<<~SQL)
+        WITH added AS (INSERT INTO review (book_id) VALUES (1) RETURNING book_id)
+        SELECT n FROM generate_series(1, 1) AS series(n); UPDATE book SET title = 'after'
+      SQL
+      assert_equal('after', stash.exec(titles).first['title'])
+      assert_equal('1', stash.exec(reviews).first['book_id'])
     end
   end
 
@@ -60,6 +80,14 @@ class TestStashTableFunctions < Pgtk::Test
       assert_empty(stash.exec(query))
       stash.exec('INSERT INTO book (title) SELECT n::text FROM generate_series(1, 1) AS numbers(n)')
       assert_equal([{ 'title' => '1' }], stash.exec(query))
+      fresh = 'SELECT title FROM book ORDER BY id'
+      assert_equal([{ 'title' => '1' }], stash.exec(fresh))
+      assert_same(stash.exec(fresh), stash.exec(fresh))
+      stash.exec(<<~SQL)
+        WITH added AS (/* new */insert into book (title) VALUES ('new') RETURNING id)
+        SELECT n FROM generate_series(1, 1) AS series(n)
+      SQL
+      assert_equal(%w[1 new], stash.exec(fresh).map { |row| row['title'] })
     end
   end
 end

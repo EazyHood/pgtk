@@ -179,7 +179,8 @@ class TestStash < Pgtk::Test
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
       assert_raises(ArgumentError) { stash.exec('SELECT 1;') }
-      assert_raises(ArgumentError) { stash.exec('SELECT * FROM generate_series(1, 5);') }
+      rows = stash.exec('SELECT * FROM generate_series(1, 5);')
+      assert_equal(%w[1 2 3 4 5], rows.map { |row| row['generate_series'] })
     end
   end
 

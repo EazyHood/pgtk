@@ -123,6 +123,8 @@ class Pgtk::Stash
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0, &)
     sql = query.is_a?(Array) ? query.join(' ') : query
+    writes = TableFunctions.writes(sql)
+    return modify(sql, params, result, writes) if writes
     return @pool.exec(sql, params, result, &) if TableFunctions.read?(sql)
     pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
@@ -222,8 +224,8 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
-    tables = related(pure.scan(ALTS_RE).flatten)
+  def modify(pure, params, result, writes = [])
+    tables = related(pure.scan(ALTS_RE).flatten | writes)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
