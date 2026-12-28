@@ -51,11 +51,11 @@ require_relative 'impatient'
 class Pgtk::Retry
   BACKOFFS = [0.05, 0.2, 1.0].freeze
 
-  LARGE_WRITE = /\A"?(?:lo_(?:creat|create|from_bytea|import|put|unlink|truncate(?:64)?)|lowrite)"?\z/i
+  LARGE_WRITE = /\A(?:lo_(?:creat|create|from_bytea|import|put|unlink|truncate(?:64)?)|lowrite)\z/
   SQL_TOKEN = %r{
     --[^\r\n]* | (?<comment>/\*(?:[^*/]++|/(?!\*)|\*(?!/)|\g<comment>)*\*/) |
     (?<tag>\$(?:[[:alpha:]_][[:alnum:]_]*)?\$).*?\k<tag> |
-    [eE]'(?:''|\\.|[^'\\])*' | '(?:''|[^'])*' | "(?:""|[^"])*" |
+    [eE]'(?:''|\\.|[^'\\])*' | '(?:''|[^'])*' | (?:[uU]&)?"(?:""|[^"])*" |
     [[:alpha:]_][[:alnum:]_$]* | \S
   }mx
   private_constant :LARGE_WRITE, :SQL_TOKEN
@@ -130,15 +130,67 @@ class Pgtk::Retry
   private
 
   def mutating?(query)
-    return false unless /lo_|lowrite/i.match?(query)
-    function = false
+    return false unless /lo_|lowrite|u&"/i.match?(query)
+    tokens = []
     query.scan(SQL_TOKEN) do
       token = Regexp.last_match(0)
-      next if token.start_with?('--', '/*')
-      return true if function && token == '('
-      function = LARGE_WRITE.match?(token)
+      tokens << token unless token.start_with?('--', '/*')
     end
-    false
+    tokens.each_index.any? do |idx|
+      custom = tokens[idx + 1]&.casecmp?('UESCAPE')
+      next false unless tokens[idx + (custom ? 3 : 1)] == '('
+      next false if alias?(tokens, idx)
+      escape = custom ? marker(tokens[idx + 2]) : '\\'
+      escape.nil? || LARGE_WRITE.match?(identifier(tokens[idx], escape))
+    end
+  end
+
+  # If an escape string cannot be resolved, avoid replaying a possible write.
+  def marker(literal)
+    case literal
+    when /\A\$(\w*)\$(.)\$\1\$\z/m
+      Regexp.last_match(2)
+    when /\A[eE]?'(.)'\z/m
+      Regexp.last_match(1)
+    when /\A[eE]'\\x(\h{1,2})'\z/
+      Regexp.last_match(1).hex.chr
+    end
+  end
+
+  # Only an ASCII identifier can name one of the built-in functions.
+  def identifier(token, escape)
+    return token[1...-1] if token.start_with?('"')
+    return token.downcase unless /\Au&"/i.match?(token)
+    char = Regexp.escape(escape)
+    token[3...-1].gsub(/#{char}(#{char}|00[0-7]\h|\+0000[0-7]\h)/) do
+      encoded = Regexp.last_match(1)
+      encoded == escape ? escape : encoded.hex.chr
+    end
+  end
+
+  def alias?(tokens, idx)
+    return true if tokens[idx - 1].casecmp?('AS')
+    return false if tokens[idx - 1].casecmp?('LATERAL')
+    return false unless /\A[[:alpha:]_")]/.match?(tokens[idx - 1])
+    source = %w[FROM JOIN LATERAL]
+    pos = idx - 1
+    if tokens[pos] == ')'
+      pos = opening(tokens, pos)
+      return true if source.include?(tokens[pos - 1].upcase)
+      pos -= 1
+    end
+    pos -= 2 while pos >= 2 && tokens[pos - 1] == '.'
+    pos.positive? && source.include?(tokens[pos - 1].upcase)
+  end
+
+  def opening(tokens, last)
+    depth = 0
+    last.downto(0) do |pos|
+      depth += 1 if tokens[pos] == ')'
+      depth -= 1 if tokens[pos] == '('
+      return pos if depth.zero?
+    end
+    0
   end
 end
 

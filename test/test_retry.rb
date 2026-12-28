@@ -25,7 +25,12 @@ class TestRetry < Pgtk::Test
       "SELECT 'lo_from_bytea(0, 1)' AS info",
       'SELECT 1 -- lo_create(0)',
       'SELECT $$lo_unlink(1)$$',
-      'SELECT 1 /* outer /* lo_put(1,2,3) */ comment */'
+      'SELECT 1 /* outer /* lo_put(1,2,3) */ comment */',
+      'SELECT * FROM (VALUES (1)) AS lo_create(id)',
+      'SELECT * FROM (VALUES (1)) lo_create(id)',
+      'SELECT * FROM generate_series(1,2) lo_create(id)',
+      'SELECT * FROM pg_catalog.pg_class lo_create(id)',
+      'SELECT * FROM (VALUES (1)) AS /* columns */ U&"lo_\0063reate"(id)'
     ].each do |sql|
       attempts = 0
       wire = Object.new
@@ -41,20 +46,15 @@ class TestRetry < Pgtk::Test
 
   def test_lost_large_object_reply_is_not_replayed
     fake_pool do |pool|
-      created = []
-      wire = Object.new
-      wire.define_singleton_method(:exec) do |sql, *args|
-        created << pool.exec(sql, *args).first['oid']
-        raise(PG::ConnectionBad, 'reply lost after commit')
-      end
-      retrier = Pgtk::Retry.new(wire, attempts: 2)
-      assert_raises(PG::ConnectionBad) do
-        retrier.exec(['SELECT pg_catalog.LO_FROM_BYTEA /* allocate */', '(0, $1) AS oid'], ['sample'])
-      end
-      assert_equal(1, created.size)
-      assert_equal('sample', pool.exec("SELECT convert_from(lo_get($1), 'UTF8') AS data", created).first['data'])
-    ensure
-      created.each { |oid| pool.exec('SELECT lo_unlink($1)', [oid]) }
+      [
+        ['SELECT pg_catalog.LO_FROM_BYTEA /* allocate */', '(0, $1) AS oid'],
+        'SELECT U&"l\006F_from_bytea"(0, $1) AS oid',
+        %q{SELECT pg_catalog.u&"lo!+00005Ffrom_bytea" UESCAPE '!' (0, $1) AS oid},
+        'SELECT U&"l!006F_from_bytea" UESCAPE $$!$$ (0, $1) AS oid',
+        %q{SELECT U&"l!006F_from_bytea" UESCAPE E'\x21' (0, $1) AS oid},
+        'SELECT * FROM lo_from_bytea(0, $1) AS allocated(oid)',
+        'SELECT oid FROM (lo_from_bytea(0, $1) AS t(oid) CROSS JOIN (VALUES (1)) AS s(i)) AS x'
+      ].each { |sql| lost(pool, sql) }
     end
   end
 
@@ -345,5 +345,24 @@ class TestRetry < Pgtk::Test
         'non-SELECT must not be retried on PG::ConnectionBad: the response may be lost after the server got the query'
       )
     end
+  end
+
+  private
+
+  def lost(pool, sql)
+    created = []
+    wire = Object.new
+    wire.define_singleton_method(:exec) do |sql, *args|
+      created << pool.exec(sql, *args).first['oid']
+      raise(PG::ConnectionBad, 'reply lost after commit')
+    end
+    retrier = Pgtk::Retry.new(wire, attempts: 2)
+    assert_raises(PG::ConnectionBad) do
+      retrier.exec(sql, ['sample'])
+    end
+    assert_equal(1, created.size)
+    assert_equal('sample', pool.exec("SELECT convert_from(lo_get($1), 'UTF8') AS data", created).first['data'])
+  ensure
+    created.each { |oid| pool.exec('SELECT lo_unlink($1)', [oid]) }
   end
 end
