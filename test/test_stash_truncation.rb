@@ -48,6 +48,46 @@ class TestStashTruncation < Pgtk::Test
     end
   end
 
+  def test_accepts_dollars_inside_an_identifier
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('old')")
+      pool.exec('CREATE TABLE shelf AS SELECT 1 AS id')
+      stash = Pgtk::Stash.new(pool)
+      reads = ['SELECT id FROM book', 'SELECT id FROM shelf']
+      reads.each { |sql| refute_empty(stash.exec(sql)) }
+      stash.exec('SELECT 1 AS x$tag$; TRUNCATE book, shelf')
+      reads.each { |sql| assert_empty(stash.exec(sql)) }
+    end
+  end
+
+  def test_expires_the_list_with_a_unicode_target
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('old')")
+      pool.exec('CREATE TABLE shelf AS SELECT 1 AS id')
+      pool.exec('CREATE TABLE edition AS SELECT 1 AS id')
+      stash = Pgtk::Stash.new(pool)
+      reads = %w[book shelf edition].map { |name| "SELECT id FROM #{name}" }
+      reads.each { |sql| refute_empty(stash.exec(sql)) }
+      stash.exec('TRUNCATE book, U&"shelf", edition')
+      reads.each { |sql| assert_empty(stash.exec(sql)) }
+    end
+  end
+
+  def test_preserves_an_unrelated_schema_namesake
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE public AS SELECT 1 AS id')
+      pool.exec("INSERT INTO book (title) VALUES ('old')")
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT id FROM public'
+      before = stash.exec(query)
+      refute_empty(before)
+      refute_empty(stash.exec('SELECT title FROM book'))
+      stash.exec('TRUNCATE public.book')
+      assert_empty(stash.exec('SELECT title FROM book'))
+      assert_same(before, stash.exec(query))
+    end
+  end
+
   def test_failed_truncate_keeps_cached_rows
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
@@ -59,7 +99,7 @@ class TestStashTruncation < Pgtk::Test
     end
   end
 
-  def test_tracks_parenthesized_targets
+  def test_tracks_an_update_after_a_truncate
     fake_pool do |pool|
       pool.exec("INSERT INTO book (title) VALUES ('before')")
       pool.exec('CREATE TABLE shelf (id INT)')
@@ -69,7 +109,7 @@ class TestStashTruncation < Pgtk::Test
       shelves = 'SELECT id FROM shelf'
       assert_equal([{ 'title' => 'before' }], stash.exec(books))
       assert_equal([{ 'id' => '1' }], stash.exec(shelves))
-      stash.exec("TRUNCATE shelf; UPDATE book SET title = 'updated'")
+      stash.exec("TRUNCATE shelf; UPDATE  book SET title = 'updated'")
       assert_equal([{ 'title' => 'updated' }], stash.exec(books))
       stash.exec('INSERT INTO shelf VALUES (2)')
       refute_empty(stash.exec(shelves))

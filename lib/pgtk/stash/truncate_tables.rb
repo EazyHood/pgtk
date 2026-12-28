@@ -17,26 +17,32 @@ module Pgtk::Stash::TruncateTables
     return unless /\bTRUNCATE\b/i.match?(sql)
     scan = StringScanner.new(sql)
     targets = nil
+    rest = []
     loop do
       space(scan)
-      if scan.skip(/TRUNCATE\b/i)
+      start = scan.pos
+      truncate = scan.skip(/TRUNCATE(?![[:alnum:]_$])/i)
+      if truncate
         targets ||= []
         list(scan, targets)
       end
-      break unless separator?(scan)
+      break unless separator?(scan).tap { rest << sql.byteslice(start...scan.pos) unless truncate }
     end
-    targets
+    targets&.concat(yield(rest.join(' ').gsub(/\s+/, ' ')))
   end
 
   def self.list(scan, targets)
     space(scan)
-    scan.skip(/TABLE\b/i)
+    scan.skip(/TABLE(?![[:alnum:]_$])/i)
     loop do
       space(scan)
-      bracket = scan.skip(/ONLY\b/i) && space(scan) && scan.skip(/\(/)
+      bracket = scan.skip(/ONLY(?![[:alnum:]_$])/i) && space(scan) && scan.skip(/\(/)
       space(scan) if bracket
       name = relation(scan)
-      break unless name
+      unless name
+        targets << :unknown
+        break
+      end
       targets << name
       scan.skip(/\)/) if bracket
       scan.skip(/\*/)
@@ -47,7 +53,7 @@ module Pgtk::Stash::TruncateTables
 
   # Locate a statement terminator outside PostgreSQL literals and comments.
   def self.separator?(scan)
-    while scan.scan_until(%r{;|--|/\*|\b[eE]'|'|"|\$(?:[[:alpha:]_][[:alnum:]_]*)?\$})
+    while scan.scan_until(%r{;|--|/\*|\b[eE]'|[[:alpha:]_][[:alnum:]_$]*|'|"|\$(?:[[:alpha:]_][[:alnum:]_]*)?\$})
       token = scan.matched
       case token
       when ';' then return true
@@ -58,6 +64,7 @@ module Pgtk::Stash::TruncateTables
       when '"' then scan.skip(/(?:""|[^"])*"/m)
       when "E'", "e'" then scan.skip(/(?:''|\\.|[^'\\])*'/m)
       else
+        next unless token.start_with?('$')
         return false unless scan.scan_until(Regexp.new(Regexp.escape(token)))
       end
     end
@@ -66,6 +73,7 @@ module Pgtk::Stash::TruncateTables
 
   def self.relation(scan)
     loop do
+      return if scan.check(/U&"/i)
       name = scan.scan(IDENT)
       return unless name
       space(scan)
