@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require 'nokogiri'
-require 'qbash'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'nokogiri'
+require 'qbash'
 require 'tmpdir'
 require_relative '../lib/pgtk/liquicheck_task'
 require_relative 'test__helper'
@@ -48,6 +48,20 @@ class TestLiquicheckTask < Pgtk::Test
       File.write(File.join(dir, 'Rakefile'), rakefile)
       populate(dir, clean)
       assert_empty(qbash("cd #{Shellwords.escape(dir)} && bundle exec rake liquicheck"))
+    end
+  end
+
+  def test_accepts_xml_version_one_point_one
+    Dir.mktmpdir do |dir|
+      name = '001-some-migration.xml'
+      File.write(File.join(dir, name), migration(**clean.fetch(name)).sub('version="1.0"', 'version="1.1"'))
+      Pgtk::LiquicheckTask.new(:liquicheck_warning) do |t|
+        t.dir = '.'
+        t.pattern = '*.xml'
+      end
+      assert_silent do
+        Dir.stub(:pwd, dir) { Rake::Task['liquicheck_warning'].invoke }
+      end
     end
   end
 

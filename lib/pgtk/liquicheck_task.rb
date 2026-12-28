@@ -42,8 +42,9 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
 
   def inspect(errors, file)
     doc = Nokogiri::XML(File.read(file))
-    unless doc.errors.empty?
-      (errors[file] ||= []).concat(doc.errors.map { |e| "XML is broken: #{e.message.strip}" })
+    broken = doc.errors.reject(&:warning?)
+    unless broken.empty?
+      (errors[file] ||= []).concat(broken.map { |e| "XML is broken: #{e.message.strip}" })
       return
     end
     doc.remove_namespaces!
