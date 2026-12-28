@@ -52,12 +52,35 @@ class TestRetry < Pgtk::Test
     assert_equal([sql, sql], calls)
   end
 
+  def test_retries_grouped_and_quoted_reads
+    [
+      "/* trace */ SELECT 'into' AS value",
+      '/* trace */ SELECT (price + tax) FROM orders',
+      "/* trace */ SELECT 'it''s (into);' AS value /* INTO */",
+      '/* trace */ SELECT "into" FROM orders WHERE (price > $1); -- totals'
+    ].each do |query|
+      calls = []
+      pool = Object.new
+      pool.define_singleton_method(:exec) do |sql|
+        calls << sql
+        raise(PG::ConnectionBad, 'temporary disconnect') if calls.one?
+        [{ 'value' => '1' }]
+      end
+      assert_equal([{ 'value' => '1' }], Pgtk::Retry.new(pool).exec(query))
+      assert_equal([query, query], calls, query)
+    end
+  end
+
   def test_commented_writes
     [
       "/* outer /* nested */ SELECT 1 */ UPDATE book SET title = 'new'",
       '-- no statement', '/* no closing delimiter', '/* report */ SELECT 1; DELETE FROM book',
       '/* report */ SELECT 1 INTO report', "/* allocate */ SELECT nextval('ticket')",
-      '/* update totals */ SELECT app.refresh_totals()'
+      '/* update totals */ SELECT app.refresh_totals()',
+      '/* trace */ SELECT "refresh" /* comment */ ()',
+      '/* trace */ SELECT (price + tax) INTO report FROM orders',
+      '/* trace */ SELECT 1; /* comment */ DELETE FROM book',
+      '/* trace */ SELECT (nextval /* nested call */ (1))'
     ].each do |query|
       calls = 0
       pool = Object.new

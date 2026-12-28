@@ -50,6 +50,8 @@ require_relative 'impatient'
 # Copyright:: Copyright (c) 2019-2026 Yegor Bugayenko
 # License:: MIT
 class Pgtk::Retry
+  GROUPS = %w[select where and or not in on when then else having].freeze
+  private_constant :GROUPS
   BACKOFFS = [0.05, 0.2, 1.0].freeze
 
   # Constructor.
@@ -123,18 +125,39 @@ class Pgtk::Retry
   # Only plain annotated reads can be repeated after losing a response.
   def annotated?(query)
     scan = StringScanner.new(query)
+    return false unless space?(scan) && scan.skip(/SELECT\b/i)
+    group = true
+    while space?(scan)
+      return true if scan.eos?
+      return space?(scan) && scan.eos? if scan.skip(/;/)
+      if scan.skip(/\(/)
+        return false unless group
+      elsif scan.skip(/'(?:''|[^'\\])*'|"(?:""|[^"])*"|[)\d.]|\$\d+/)
+        group = false
+      elsif (word = scan.scan(/[[:alpha:]_][[:alnum:]_$]*/))
+        return false if word.casecmp?('into')
+        group = GROUPS.include?(word.downcase)
+      elsif scan.skip(%r{[-+*/%=<>,]})
+        group = true
+      else
+        return false
+      end
+    end
+    false
+  end
+
+  # Skip complete comments wherever PostgreSQL accepts whitespace.
+  def space?(scan)
     loop do
       scan.skip(/\s+/)
       next if scan.skip(/--[^\r\n]*/)
-      break unless scan.skip(%r{/\*})
+      return true unless scan.skip(%r{/\*})
       depth = 1
       until depth.zero?
         return false unless scan.scan_until(%r{/\*|\*/})
         depth += scan.matched == '/*' ? 1 : -1
       end
     end
-    return false unless scan.scan(/SELECT\b/i)
-    !scan.rest.match?(/\(|;(?=.*\S)|\binto\b/im)
   end
 end
 
