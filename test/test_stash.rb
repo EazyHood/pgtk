@@ -548,12 +548,12 @@ class TestStash < Pgtk::Test
           end
         )
       )
-      stash.exec('SELECT title FROM book')
-      assert_includes(
-        stash.exec('SELECT title FROM book').to_a.map do |r|
-          r['title']
-        end, 'B', 'cannot see row inserted during a cold-miss SELECT'
-      )
+      Time.stub(:now, Time.now) do
+        stash.exec("INSERT INTO book (title) VALUES ('A')")
+        first = stash.exec('SELECT title FROM book')
+        assert_equal(['A'], first.map { |r| r['title'] })
+        assert_includes(stash.exec('SELECT title FROM book').map { |r| r['title'] }, 'B')
+      end
     end
   end
 
@@ -621,17 +621,77 @@ class TestStash < Pgtk::Test
     end
   end
 
-  def test_select_does_not_clear_stale_marker
-    fake_pool do |pool|
-      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
-      stash.exec('INSERT INTO book (title) VALUES ($1)', ['A'])
-      stash.exec('SELECT title FROM book')
-      stash.exec('INSERT INTO book (title) VALUES ($1)', ['B'])
-      stash.exec('SELECT title FROM book')
-      refute_nil(
-        stash.instance_variable_get(:@stash)[:queries]['SELECT title FROM book'].values.first[:stale],
-        'cache must not clear the stale marker; only replenish should clear it'
+  def test_waits_for_pending_writes
+    fake_pool(2) do |pool|
+      query = 'SELECT title FROM book ORDER BY id'
+      committed = Queue.new
+      release = Queue.new
+      writer = nil
+      stash = nil
+      armed = false
+      stash = Pgtk::Stash.new(
+        HookedPool.new(
+          pool,
+          lambda do |sql|
+            if armed && sql == query
+              armed = false
+              writer = Thread.new { stash.exec("INSERT INTO book (title) VALUES ('C')") }
+              committed.pop(timeout: 5)
+            elsif sql.end_with?("('C')")
+              committed << true
+              release.pop(timeout: 10)
+            end
+          end
+        ),
+        refill: nil
       )
+      stash.exec("INSERT INTO book (title) VALUES ('A')")
+      assert_equal('A', stash.exec(query).first['title'])
+      stash.exec("INSERT INTO book (title) VALUES ('B')")
+      armed = true
+      assert_equal(%w[A B], stash.exec(query).map { |row| row['title'] })
+      assert_equal(%w[A B C], stash.exec(query).map { |row| row['title'] })
+    ensure
+      release << true if release
+      writer&.value
+    end
+  end
+
+  def test_reads_one_entry_during_a_foreground_refresh
+    fake_pool(2) do |pool|
+      read = 'SELECT title FROM book'
+      data = { queries: {}, tables: {} }
+      lock = Concurrent::ReentrantReadWriteLock.new
+      stash = Pgtk::Stash.new(pool, stash: data, entrance: lock, refill: nil)
+      assert_empty(stash.exec(read))
+      stash.exec("INSERT INTO book (title) VALUES ('new')")
+      second = nil
+      first = Thread.current
+      data.define_singleton_method(:dig) do |*keys|
+        super(*keys).tap do
+          next unless keys.first == :queries && !second && Thread.current == first
+          available = Queue.new
+          second =
+            Thread.new do
+              acquired = lock.try_write_lock
+              lock.release_write_lock if acquired
+              available << acquired
+              stash.exec(read)
+            end
+          second.value if available.pop
+        end
+      end
+      assert_equal([{ 'title' => 'new' }], stash.exec(read))
+      assert_equal([{ 'title' => 'new' }], second.value)
+    end
+  end
+
+  def test_rejects_tableless_reads_in_a_transaction
+    fake_pool(2) do |pool|
+      stash = Pgtk::Stash.new(pool, refill: nil)
+      stash.transaction do
+        assert_raises(ArgumentError) { stash.exec('SELECT 1') }
+      end
     end
   end
 

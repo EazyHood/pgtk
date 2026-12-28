@@ -237,13 +237,9 @@ class Pgtk::Stash
         @entrance.with_write_lock do
           affected.each do |t|
             @stash[:table_inflight][t] -= 1
-            old = @stash[:table_mod][t]
-            stamp = old && old > now ? old : now
-            @stash[:table_mod][t] = stamp
+            @stash[:table_mod][t] = @stash[:table_mod].fetch(t, 0) + 1
             @stash[:tables][t]&.each do |q|
-              @stash[:queries][q]&.each_key do |key|
-                @stash[:queries][q][key][:stale] = stamp
-              end
+              @stash[:queries][q]&.each_value { |entry| entry[:stale] = now }
             end
           end
         end
@@ -258,21 +254,27 @@ class Pgtk::Stash
 
   def select(pure, params, result)
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
-    ret = @stash.dig(:queries, pure, key, :ret)
-    if ret.nil? || @stash.dig(:queries, pure, key, :stale)
+    ret =
+      @entrance.with_read_lock do
+        entry = @stash.dig(:queries, pure, key)
+        entry && !entry[:stale] ? entry[:ret] : nil
+      end
+    if ret.nil?
       tables = pure.scan(READS_RE).flatten
-      tables.uniq!
-      marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
-      return @pool.exec(pure, params, result) if @entrance.with_read_lock { @stash[:transactions].positive? }
+      marks =
+        @entrance.with_read_lock do
+          tables.to_h { |t| [t, @stash[:table_mod][t]] } if @stash[:transactions].zero?
+        end
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
-    bump(pure, key) if @stash.dig(:queries, pure, key)
+    bump(pure, key)
     ret
   end
 
   def cache(pure, key, params, result, ret, tables, marks)
     raise(ArgumentError, "No tables at #{pure.inspect}") if tables.empty?
+    return unless marks
     @entrance.with_write_lock do
       tables.each do |t|
         @stash[:tables][t] = [] if @stash[:tables][t].nil?
@@ -289,9 +291,10 @@ class Pgtk::Stash
 
   def bump(pure, key)
     @entrance.with_write_lock do
-      @stash[:queries][pure][key][:popularity] ||= 0
-      @stash[:queries][pure][key][:popularity] += 1
-      @stash[:queries][pure][key][:used] = Time.now
+      entry = @stash.dig(:queries, pure, key)
+      next unless entry
+      entry[:popularity] = entry.fetch(:popularity, 0) + 1
+      entry[:used] = Time.now
     end
   end
 
