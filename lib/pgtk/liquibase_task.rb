@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require 'English'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'English'
 require 'donce'
 require 'loog'
 require 'os'
@@ -65,14 +65,16 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     message = "Set pgsql.#{missing.join(', pgsql.')} for the schema dump"
     raise(ArgumentError, message) unless cfg['url'].start_with?('jdbc:postgresql:')
     properties = URI.decode_www_form(query.to_s).to_h
-    raise(ArgumentError, message) if properties.keys.intersect?(%w[socketFactory PGHOST PGPORT PGDBNAME service])
+    if properties.keys.map { |k| k.downcase.delete_prefix('pg') }.intersect?(%w[socketfactory host port dbname service])
+      raise(ArgumentError, message)
+    end
     uri = URI.parse("postgresql:#{location}")
     raise(ArgumentError, message) if uri.host&.include?(',') || uri.userinfo || uri.fragment
     db = URI.decode_www_form_component(uri.opaque || uri.path.to_s.delete_prefix('/'))
     yml.merge(
       'pgsql' => cfg.merge(
         {
-          'host' => uri.hostname || 'localhost',
+          'host' => uri.hostname.to_s.empty? ? 'localhost' : uri.hostname,
           'port' => uri.port || 5432,
           'dbname' => db.empty? ? properties.fetch('user', cfg.fetch('user')) : db
         }.slice(*missing)
