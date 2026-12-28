@@ -23,6 +23,18 @@ class TestStashViews < Pgtk::Test
     end
   end
 
+  def test_refreshes_views_after_transaction
+    fake_pool do |pool|
+      pool.exec('CREATE VIEW total AS SELECT count(*) AS n FROM book')
+      stash = started(pool)
+      query = 'SELECT n FROM total'
+      assert_equal('0', stash.exec(query).first.fetch('n'))
+      assert_same(stash.exec(query), stash.exec(query))
+      stash.transaction { |tx| tx.exec("INSERT INTO book (title) VALUES ('one')") }
+      assert_equal('1', stash.exec(query).first.fetch('n'))
+    end
+  end
+
   def test_refreshes_join_views
     fake_pool do |pool|
       pool.exec('CREATE TABLE catalog (title text)')

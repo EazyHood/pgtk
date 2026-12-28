@@ -8,6 +8,8 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash_cascades'
+require_relative 'stash_inheritance'
 
 # Database query cache implementation.
 #
@@ -39,9 +41,7 @@ class Pgtk::Stash
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
 
-  SEPARATOR = ' --%*@#~($-- '
-
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE
 
   # Initialize a new Stash with query caching.
   #
@@ -77,6 +77,8 @@ class Pgtk::Stash
     @stash = stash
     @stash[:table_mod] ||= {}
     @stash[:table_inflight] ||= {}
+    @stash[:cascades] ||= {}
+    @stash[:inheritance] ||= {}
     @loog = loog
     @entrance = entrance
     @refill = refill
@@ -95,6 +97,7 @@ class Pgtk::Stash
   def start!
     @pool.start!
     cascade!
+    inheritance!
     launch!
   end
 
@@ -219,9 +222,8 @@ class Pgtk::Stash
   end
 
   def modify(pure, params, result)
-    tables = pure.scan(ALTS_RE).flatten
-    tables.uniq!
-    affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
+    tables = related(pure.scan(ALTS_RE).flatten)
+    affected = tables | related(tables.flat_map { |t| @stash[:cascades].fetch(t, []) })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
@@ -251,7 +253,7 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
-    key = params.join(SEPARATOR)
+    key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten
@@ -301,28 +303,6 @@ class Pgtk::Stash
     @entrance.with_write_lock do
       @stash[:queries].values.sum { |kk| kk.values.size }
     end
-  end
-
-  # Discover foreign-key cascades and ordinary view dependencies at startup.
-  # Writes to a source expire cached reads of its dependents, including nested views.
-  def cascade!
-    direct = Hash.new { |h, k| h[k] = [] }
-    @pool.exec(<<~SQL).each { |r| direct[r['parent']] << r['child'] }
-      SELECT tc.table_name AS child, ccu.table_name AS parent
-      FROM information_schema.table_constraints tc
-      JOIN information_schema.referential_constraints rc
-        ON tc.constraint_name = rc.constraint_name
-        AND tc.table_schema = rc.constraint_schema
-      JOIN information_schema.constraint_column_usage ccu
-        ON ccu.constraint_name = tc.constraint_name
-        AND ccu.table_schema = tc.table_schema
-      WHERE tc.constraint_type = 'FOREIGN KEY'
-        AND (rc.delete_rule = 'CASCADE' OR rc.update_rule = 'CASCADE')
-        AND tc.table_schema NOT IN ('pg_catalog', 'information_schema')
-      UNION
-      #{File.read(File.join(__dir__, 'stash/view_dependencies.sql'))}
-    SQL
-    @cascades = direct.keys.to_h { |p| [p, transitive(p, direct, []).uniq] }
   end
 
   def transitive(parent, direct, seen)
