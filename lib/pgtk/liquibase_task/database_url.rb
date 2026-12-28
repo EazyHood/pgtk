@@ -3,7 +3,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'rake/tasklib'
 require 'uri'
+require_relative '../../pgtk'
+
+class Pgtk::LiquibaseTask < Rake::TaskLib; end
 
 # Translate the PostgreSQL URL supplied to a Rake task into JDBC and libpq settings.
 module Pgtk::LiquibaseTask::DatabaseUrl
