@@ -97,7 +97,7 @@ class TestStash < Pgtk::Test
     end
   end
 
-  def test_invalidates_after_conditional_table_changes
+  def test_invalidates_after_a_conditional_add_column
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
       stash.exec('CREATE TABLE inventory (quantity INT)')
@@ -106,8 +106,20 @@ class TestStash < Pgtk::Test
       assert_equal([{ 'quantity' => '3' }], stash.exec(query))
       stash.exec('ALTER TABLE IF EXISTS inventory ADD COLUMN sold INT DEFAULT 1')
       assert_equal([{ 'quantity' => '3', 'sold' => '1' }], stash.exec(query))
+    end
+  end
+
+  def test_invalidates_on_conditional_only_rename
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE inventory (sold INT)')
+      pool.exec('INSERT INTO inventory VALUES (1)')
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT * FROM inventory'
+      before = stash.exec(query)
+      assert_equal([{ 'sold' => '1' }], before)
+      assert_same(before, stash.exec(query))
       stash.exec('alter table if exists only inventory rename sold to delivered')
-      assert_equal([{ 'quantity' => '3', 'delivered' => '1' }], stash.exec(query))
+      assert_equal([{ 'delivered' => '1' }], stash.exec(query))
     end
   end
 
