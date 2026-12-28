@@ -16,6 +16,63 @@ class TestStashProcedures < Pgtk::Test
     $body$
   SQL
 
+  def test_reads_the_result_and_expiration_together
+    fake_pool do |pool|
+      pool.exec(PROCEDURE)
+      lock = Concurrent::ReentrantReadWriteLock.new
+      data = { queries: {}, tables: {} }
+      stash = Pgtk::Stash.new(pool, stash: data, entrance: lock)
+      stash.exec("INSERT INTO book (title) VALUES ('old')")
+      assert_equal('old', stash.exec(BOOKS).first['title'])
+      stash.exec("UPDATE book SET title = 'current'")
+      writer = nil
+      data.define_singleton_method(:dig) do |*keys|
+        super(*keys).tap do
+          next if writer || keys.first != :queries
+          available = Queue.new
+          writer =
+            Thread.new do
+              acquired = lock.try_write_lock
+              lock.release_write_lock if acquired
+              available << acquired
+              stash.exec("CALL add_book('later')")
+            end
+          writer.value if available.pop
+        end
+      end
+      assert_equal('current', stash.exec(BOOKS).first['title'])
+      writer.value
+      assert_equal(%w[current later], stash.exec(BOOKS).map { |row| row['title'] })
+    end
+  end
+
+  def test_rejects_dispatch_from_another_thread
+    fake_pool do |pool|
+      pool.exec(PROCEDURE)
+      ready = Queue.new
+      resume = Queue.new
+      stash = Pgtk::Stash.new(paused(pool, ready, resume))
+      writer = nil
+      stash.transaction do |session|
+        writer =
+          Thread.new do
+            session.exec("CALL add_book('delayed')")
+            :executed
+          rescue IOError
+            ready << :rejected
+            :rejected
+          end
+        ready.pop(timeout: 5)
+      end
+      assert_empty(stash.exec(BOOKS))
+      resume << true
+      assert_equal(:rejected, writer.value)
+      assert_empty(pool.exec(BOOKS))
+    ensure
+      resume << true if resume
+    end
+  end
+
   def test_executes_every_call_and_expires_its_writes
     fake_pool do |pool|
       pool.exec(PROCEDURE)
@@ -111,6 +168,24 @@ class TestStashProcedures < Pgtk::Test
       assert_raises(PG::RaiseException) { stash.exec('CALL partial()') }
       assert_equal([{ 'title' => 'earlier' }], stash.exec(BOOKS))
       assert_same(stash.exec(BOOKS), stash.exec(BOOKS))
+    end
+  end
+
+  private
+
+  def paused(pool, ready, resume)
+    SimpleDelegator.new(pool).tap do |proxy|
+      proxy.define_singleton_method(:transaction) do |&block|
+        pool.transaction do |txn|
+          session = SimpleDelegator.new(txn)
+          session.define_singleton_method(:exec) do |*args|
+            ready << :paused
+            resume.pop
+            txn.exec(*args)
+          end
+          block.call(session)
+        end
+      end
     end
   end
 end
