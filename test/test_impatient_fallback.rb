@@ -25,6 +25,27 @@ class TestImpatientFallback < Pgtk::Test
     end
   end
 
+  def test_restores_the_deadline_after_a_log_interrupt
+    log = Loog::NULL.dup
+    count = 0
+    %i[debug info].each do |level|
+      log.define_singleton_method(level) do |message|
+        next unless message.include?('pg_catalog.set_config')
+        count += 1
+        raise(Interrupt, 'stop after setting the fallback') if count == 1
+      end
+    end
+    fake_pool(log:) do |pool|
+      pool.exec("SET statement_timeout = '3s'")
+      before = pool.exec(STATE).first
+      assert_equal('3s', before.fetch('deadline'))
+      timed = Pgtk::Impatient.new(pool, 1, /^SELECT/i, default: 0)
+      assert_raises(Interrupt) { timed.exec(STATE) }
+      assert_equal(before, pool.exec(STATE).first)
+      assert_equal(2, count)
+    end
+  end
+
   def test_isolates_borrowed_connections
     fake_pool(2) do |pool|
       before = {}

@@ -256,6 +256,12 @@ The excluded command runs in autocommit on a single borrowed connection.
 PGTK restores that connection's previous `statement_timeout` before releasing
 it. Set `default: 0` to disable the server deadline for the excluded command.
 
+An explicit `default:` value, including zero, requires a direct connection
+or session pooling. With [PgBouncer transaction pooling](https://www.pgbouncer.org/features.html),
+the separate autocommit statements that save, change and restore the timeout
+can reach different PostgreSQL backends. Another client could then inherit
+the changed timeout.
+
 For queries that match none of the exclusions, PGTK opens a short
 transaction and issues `SET LOCAL statement_timeout`. PostgreSQL itself
 terminates the query at the deadline. This guarantees the server-side

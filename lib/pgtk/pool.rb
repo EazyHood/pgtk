@@ -217,8 +217,8 @@ class Pgtk::Pool
           next yield(bound) if statement_timeout.nil?
           previous = bound.exec('SHOW statement_timeout').first.fetch('statement_timeout')
           setting = "SELECT pg_catalog.set_config('statement_timeout', $1, false)"
-          bound.exec(setting, [statement_timeout.to_s])
           begin
+            bound.exec(setting, [statement_timeout.to_s])
             yield(bound)
           rescue StandardError => e
             failure = e
