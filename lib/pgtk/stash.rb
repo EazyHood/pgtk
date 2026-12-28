@@ -124,7 +124,7 @@ class Pgtk::Stash
   def exec(query, params = [], result = 0)
     sql = query.is_a?(Array) ? query.join(' ') : query
     shape = LineComments.normalized(sql)
-    pure = sql.include?('--') ? sql : shape
+    pure = sql.include?('--') ? sql.dup.freeze : shape
     if MODS_RE.match?(shape) || /(^|\s)pg_[a-z_]+\(/.match?(shape)
       modify(pure, params, result, shape)
     else
@@ -261,7 +261,7 @@ class Pgtk::Stash
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
-      cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
+      cache(pure, key, params, result, ret, tables, marks) unless shape.include?(' NOW() ')
     end
     bump(pure, key) if @stash.dig(:queries, pure, key)
     ret

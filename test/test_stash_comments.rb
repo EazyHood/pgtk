@@ -56,4 +56,30 @@ class TestStashComments < Pgtk::Test
       assert_same(stash.exec(sql), stash.exec(sql))
     end
   end
+
+  def test_bypasses_cache_for_a_clock_after_a_newline
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('A')")
+      stash = Pgtk::Stash.new(pool)
+      sql = "SELECT\nNOW() AS t FROM book -- clock"
+      first = stash.exec(sql)
+      assert_equal(1, first.size)
+      refute_same(first, stash.exec(sql))
+    end
+  end
+
+  def test_expires_reads_after_buffer_reuse
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('A')")
+      stash = Pgtk::Stash.new(pool)
+      sql = 'SELECT title FROM book -- titles'
+      buffer = sql.dup
+      rows = stash.exec(buffer)
+      assert_equal([{ 'title' => 'A' }], rows)
+      assert_same(rows, stash.exec(sql))
+      buffer.replace('SELECT id FROM book')
+      stash.exec("UPDATE book SET title = 'B'")
+      assert_equal([{ 'title' => 'B' }], stash.exec(sql))
+    end
+  end
 end
