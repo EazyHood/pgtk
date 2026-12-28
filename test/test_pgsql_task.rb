@@ -14,6 +14,24 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestPgsqlTask < Pgtk::Test
+  def test_rejects_missing_local_postgresql
+    Dir.mktmpdir do |dir|
+      home = File.join(dir, 'pgsql')
+      Dir.mkdir(home)
+      task = Pgtk::PgsqlTask.new(:requires_local_postgres)
+      task.dir = home
+      task.yaml = File.join(dir, 'config.yml')
+      task.docker = :never
+      task.fresh = true
+      task.stub(:detect, ->(backend) { backend == :docker }) do
+        task.stub(:acquire, -> { flunk('port allocation should follow backend validation') }) do
+          assert_raises(ArgumentError) { task.__send__(:run) }
+        end
+      end
+      assert_path_exists(home)
+    end
+  end
+
   def test_docker_waits_for_database_connection
     task = Pgtk::PgsqlTask.new(:docker_readiness)
     connection = Minitest::Mock.new
@@ -91,7 +109,7 @@ class TestPgsqlTask < Pgtk::Test
       File.write(marker, 'existing cluster')
       task.stub(:detect, true) do
         task.stub(:launch, ->(*) { flunk('Unexpected launch') }) do
-          [0, 65_536, '5432x', 1.5].each do |port|
+          [0, 65_536, '5432x', 1.5, '05438', '05432'].each do |port|
             task.port = port
             error = assert_raises(ArgumentError) { Rake::Task['invalid_port'].execute }
             assert_includes(error.message, 'port')

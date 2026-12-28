@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require 'English'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'English'
 require 'cgi'
 require 'pg'
 require 'qbash'
@@ -71,10 +71,13 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     if @docker == :always && !docker
       raise(ArgumentError, 'You cannot force Docker to run, because it is not installed locally')
     end
+    if @docker == :never && !local
+      raise(ArgumentError, 'Local PostgreSQL is required when Docker is disabled')
+    end
     raise(ArgumentError, "Option 'dir' is mandatory") unless @dir
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
     return if @port.nil?
-    return if /\A[0-9]+\z/.match?(@port.to_s) && Integer(@port.to_s, 10).between?(1, 65_535)
+    return if /\A[1-9][0-9]*\z/.match?(@port.to_s) && Integer(@port.to_s, 10).between?(1, 65_535)
     raise(ArgumentError, "PostgreSQL port must be an integer from 1 to 65535, got #{@port.inspect}")
   end
 
