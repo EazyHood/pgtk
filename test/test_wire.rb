@@ -35,6 +35,17 @@ class TestWire < Pgtk::Test
     end
   end
 
+  def test_keeps_host_and_port_order
+    name = "PGTK_HOSTS_#{SecureRandom.hex(4)}"
+    ENV[name] = 'postgresql://z:6543,a,m:5432/data'
+    PG.stub(:connect, ->(options) { options }) do
+      options = Pgtk::Wire::Env.new(name).connection
+      assert_equal(['z,a,m', '6543,,5432'], options.values_at(:host, :port))
+    end
+  ensure
+    ENV.delete(name)
+  end
+
   def test_preserves_omitted_ports_and_literal_plus
     name = "PGTK_HOSTS_#{SecureRandom.hex(4)}"
     ENV[name] = 'postgres://a,b:123,c/data?application_name=one+two%20three'
