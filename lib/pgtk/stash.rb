@@ -8,6 +8,8 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash/payload'
+require_relative 'stash_inheritance'
 
 # Database query cache implementation.
 #
@@ -39,9 +41,7 @@ class Pgtk::Stash
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
 
-  SEPARATOR = ' --%*@#~($-- '
-
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE
 
   # Initialize a new Stash with query caching.
   #
@@ -77,6 +77,7 @@ class Pgtk::Stash
     @stash = stash
     @stash[:table_mod] ||= {}
     @stash[:table_inflight] ||= {}
+    @stash[:inheritance] ||= {}
     @loog = loog
     @entrance = entrance
     @refill = refill
@@ -95,6 +96,7 @@ class Pgtk::Stash
   def start!
     @pool.start!
     cascade!
+    inheritance!
     launch!
   end
 
@@ -108,11 +110,11 @@ class Pgtk::Stash
   #
   # @return [String] Multi-line text representation of the current cache state
   def dump
-    report, results =
+    list, tables, results =
       @entrance.with_read_lock do
-        [body(queries), @stash[:queries].values.flat_map { |group| group.values.map { |entry| entry[:ret] } }]
+        [queries, @stash[:tables].size, @stash[:queries].values.flat_map { |group| group.values.map { |e| e[:ret] } }]
       end
-    "#{report}\n  #{Payload.bytes(results)} bytes of cached result strings"
+    body(list, tables, Payload.new(results).bytes)
   end
 
   # Execute a SQL query with optional caching.
@@ -154,7 +156,8 @@ class Pgtk::Stash
     end
   end
 
-  def body(list)
+  def body(list, tables, bytes)
+    cached = list.sum { |item| item[:c] }
     [
       @pool.dump,
       '',
@@ -165,7 +168,8 @@ class Pgtk::Stash
         '  Not launched yet'
       end,
       "  #{cached} queries cached (#{cached > @cap ? 'above' : 'below'} the cap)",
-      "  #{@stash[:tables].count} tables in cache",
+      "  #{bytes} bytes of cached result strings",
+      "  #{tables} tables in cache",
       "  #{list.sum { |a| a[:s] }} stale queries in cache:",
       stale(list),
       "  #{list.count { |a| a[:s].zero? }} other queries in cache:",
@@ -221,9 +225,8 @@ class Pgtk::Stash
   end
 
   def modify(pure, params, result)
-    tables = pure.scan(ALTS_RE).flatten
-    tables.uniq!
-    affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
+    tables = related(pure.scan(ALTS_RE).flatten)
+    affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
@@ -253,7 +256,7 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
-    key = params.join(SEPARATOR)
+    key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten
@@ -420,5 +423,3 @@ class Pgtk::Stash
     end
   end
 end
-
-require_relative 'stash/payload'

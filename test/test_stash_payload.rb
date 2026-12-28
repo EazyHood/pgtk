@@ -12,14 +12,20 @@ class TestStashPayload < Pgtk::Test
     fake_pool do |pool|
       pool.exec("INSERT INTO book (title) VALUES ('chapter')")
       stash = Pgtk::Stash.new(pool)
-      assert_includes(stash.dump, '0 bytes of cached result strings')
+      assert_includes(stash.dump, '  0 bytes of cached result strings')
       query = 'SELECT repeat($1, 4096) AS payload, NULL AS absent FROM book'
       rows = stash.exec(query, ['é'])
       assert_equal(8192, rows.first.fetch('payload').bytesize)
-      assert_includes(stash.dump, '8192 bytes of cached result strings')
+      assert_includes(stash.dump, '  8192 bytes of cached result strings')
       assert_same(rows, stash.exec(query, ['é']))
-      assert_includes(stash.dump, '8192 bytes of cached result strings')
+      assert_includes(stash.dump, '  8192 bytes of cached result strings')
     end
+  end
+
+  def test_leaves_results_untouched
+    payload = Pgtk::Stash::Payload.new([{ title: 'book' }].freeze)
+    assert_equal(4, payload.bytes)
+    assert_equal(4, payload.bytes)
   end
 
   def test_counts_shared_results_once
@@ -33,7 +39,7 @@ class TestStashPayload < Pgtk::Test
         },
         tables: {}
       }
-      assert_includes(Pgtk::Stash.new(pool, stash: state).dump, '4 bytes of cached result strings')
+      assert_includes(Pgtk::Stash.new(pool, stash: state).dump, '  4 bytes of cached result strings')
       assert_same(shared, state[:queries]['first']['p'][:ret].last)
     end
   end
