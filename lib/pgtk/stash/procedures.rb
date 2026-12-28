@@ -44,6 +44,14 @@ module Pgtk::Stash::Procedures
 
   private
 
+  def lookup(pure, key)
+    @entrance.with_read_lock do
+      next [true, nil] if @stash.fetch(:routines, 0).positive?
+      entry = @stash.dig(:queries, pure, key)
+      [false, entry && !entry[:stale] ? entry[:ret] : nil]
+    end
+  end
+
   def procedural?(sql)
     return false unless /\b(?:CALL|DO|PREPARE|EXECUTE|DEALLOCATE)\b/i.match?(sql)
     /(?:\A|;)\s*(?:CALL|DO|PREPARE|EXECUTE|DEALLOCATE)\b/i.match?(
@@ -54,12 +62,14 @@ module Pgtk::Stash::Procedures
   # Reserve once per transaction, from its first routine until the outer
   # connection finishes committing or rolling back.
   def track
+    owner = Thread.current
     pending = false
     closed = false
     yield(
       lambda do
         @entrance.with_write_lock do
           raise(IOError, 'The transaction has closed') if closed
+          raise(IOError, 'The transaction belongs to another thread') unless Thread.current == owner
           next if pending
           @stash[:routines] = @stash.fetch(:routines, 0) + 1
           pending = true
