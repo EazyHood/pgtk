@@ -33,6 +33,34 @@ class TestStashTruncateCascade < Pgtk::Test
     end
   end
 
+  def test_expires_on_a_dollar_in_the_table_name
+    fake_pool do |pool|
+      seed(pool)
+      pool.exec('ALTER TABLE book RENAME TO table$archive')
+      stash = Pgtk::Stash.new(pool)
+      assert_equal('1', stash.exec(CHILD).first.fetch('n'))
+      stash.exec('TRUNCATE table$archive CASCADE')
+      assert_equal('0', stash.exec(CHILD).first.fetch('n'))
+    end
+  end
+
+  def test_expires_a_truncate_after_explicit_commit
+    fake_pool do |pool|
+      seed(pool)
+      stash = Pgtk::Stash.new(pool)
+      assert_equal('1', stash.exec(CHILD).first.fetch('n'))
+      stop = RuntimeError.new('after autocommit')
+      assert_raises(RuntimeError) do
+        stash.transaction do |tx|
+          tx.exec('COMMIT')
+          tx.exec('TRUNCATE book CASCADE')
+          raise(stop)
+        end
+      end.then { |error| assert_same(stop, error) }
+      assert_equal('0', stash.exec(CHILD).first.fetch('n'))
+    end
+  end
+
   def test_isolates_truncation_until_commit
     fake_pool(2) do |pool|
       seed(pool)
@@ -109,6 +137,7 @@ class TestStashTruncateCascade < Pgtk::Test
       assert_raises(PG::FeatureNotSupported) { stash.exec('TRUNCATE book RESTRICT') }
       assert_raises(PG::UndefinedTable) { stash.exec('TRUNCATE missing_table CASCADE') }
       stash.exec('TRUNCATE ONLY cascade')
+      stash.exec('TRUNCATE TABLE cascade')
       stash.exec('TRUNCATE TABLE "cascade" /* CASCADE */')
       stash.exec("SELECT 'TRUNCATE book CASCADE' AS hint FROM book")
       assert_equal('1', stash.exec(GRAND).first.fetch('n'))

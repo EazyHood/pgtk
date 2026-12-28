@@ -19,6 +19,12 @@ class Pgtk::Pool::Txn
     @log = log
   end
 
+  # An explicit COMMIT or ROLLBACK can end the transaction before the block exits.
+  # @return [Boolean] Whether this connection is outside a transaction
+  def autocommit?
+    @conn.transaction_status == PG::Constants::PQTRANS_IDLE
+  end
+
   # Exec a single parameterized command.
   # @param [String] query The SQL query with params inside (possibly)
   # @param [Array] args List of arguments

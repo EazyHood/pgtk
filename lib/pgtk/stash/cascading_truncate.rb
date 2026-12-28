@@ -21,7 +21,7 @@ module Pgtk::Stash::CascadingTruncate
   TARGET = /(?>only(?![[:alnum:]_$])\s*(?:\(\s*#{NAME}\s*\)|#{NAME})|#{NAME})(?:\s*\*)?/i
   SPACE = /(?:\s+|(?<=[*)]))/
   OPTIONS = /(?:#{SPACE}(?:restart|continue)\s+identity)?#{SPACE}cascade\s*\z/i
-  COMMAND = /\A\s*truncate\s+(?:table\s+|(?!table\b))#{TARGET}(?:\s*,\s*#{TARGET})*#{OPTIONS}/i
+  COMMAND = /\A\s*truncate\s+(?:table\s+)?+#{TARGET}(?:\s*,\s*#{TARGET})*#{OPTIONS}/i
   private_constant :HIDDEN, :WORD, :NAME, :TARGET, :SPACE, :OPTIONS, :COMMAND
 
   def cascading?(sql)
@@ -106,8 +106,8 @@ module Pgtk::Stash::CascadingTruncate
 
   def expire(explicit: false)
     unless @truncated.nil?
-      @truncated = true
-      return unless explicit
+      @truncated = !(@pool.respond_to?(:autocommit?) && @pool.autocommit?)
+      return if @truncated && !explicit
     end
     @entrance.with_write_lock do
       @stash[:table_mod][:truncation] = (@stash[:table_mod][:truncation] || 0) + 1
