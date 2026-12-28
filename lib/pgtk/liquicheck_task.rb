@@ -60,7 +60,10 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
   def verify(errors, file, node, path)
     id = node.attr('id')&.to_s
     author = node.attr('author')&.to_s
-    contexts = [node.parent, node].filter_map { |el| (el['context'] || el['contextFilter'])&.strip }.reject(&:empty?)
+    local = node['contextFilter'].to_s.strip
+    local = node['context'] if local.empty?
+    contexts = [node.parent['contextFilter'] || node.parent['context'], local].filter_map { |attr| attr&.strip }
+    contexts.reject!(&:empty?)
     context = contexts.size == 2 ? contexts.map { |c| "(#{c})" }.join(' AND ') : contexts.first
     on(errors, file) do
       demand(id, 'ID is empty')

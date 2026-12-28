@@ -22,6 +22,21 @@ class TestLiquicheckContexts < Pgtk::Test
     assert_empty(check('context="qa"', 'context="smoke"', '001-qa'))
   end
 
+  def test_prefers_context_filter_on_both_elements
+    ['', 'old'].each do |legacy|
+      attrs = %(context="#{legacy}" contextFilter="qa")
+      [[attrs, ''], ['', attrs]].each do |root, local|
+        assert_includes(check(root, local, '001', failure: true), 'ID "001" has no suffix in qa context')
+      end
+    end
+  end
+
+  def test_uses_legacy_context_for_empty_filters
+    blank = 'contextFilter="" context="qa"'
+    assert_includes(check('', blank, '001', failure: true), 'has no suffix in qa context')
+    assert_empty(check(blank, '', '001'))
+  end
+
   private
 
   def check(root, local, id, failure: false)
