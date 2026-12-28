@@ -4,6 +4,9 @@
 # SPDX-License-Identifier: MIT
 
 require 'strscan'
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
 
 # Recognize plain reads whose apparent write keyword occurs in SQL data or a comment.
 module Pgtk::Stash::ReadStatement
