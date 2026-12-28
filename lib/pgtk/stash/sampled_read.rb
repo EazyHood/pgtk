@@ -12,11 +12,11 @@ module Pgtk::Stash::SampledRead
     --[^\r\n]* | (?<block>/\*(?:[^*/]++|/(?!\*)|\*(?!/)|\g<block>)*\*/)
   }mx
   NAME = /[[:alpha:]_][[:alnum:]_$]*/
-  SAMPLE = /(?<![[:alnum:]_$])tablesample\s+#{NAME}(?:\s*\.\s*#{NAME})?\s*\(/i
+  SAMPLE = /(?<![[:alnum:]_$.])tablesample\s+#{NAME}(?:\s*\.\s*#{NAME})?\s*\(/i
   READ = /\A\s*(?:\(\s*)*(?:select|with|table|values)\b/i
   WRITE_CTE = /(?<![[:alnum:]_$])as\s*(?:(?:not\s+)?materialized\s*)?\(\s*(?:insert|delete|update|merge)\b/i
   GROUP = /(?<group>\((?:[^()]++|\g<group>)*\))/
-  BODY = /(?<![[:alnum:]_$])as\s*(?:(?:not\s+)?materialized\s*)?@/i
+  BODY = /\A\s*#{NAME}\s*@?\s*\bas\s*(?:(?:not\s+)?materialized\s*)?@/i
   OPTIONS = /\A\s*(?:search\s+.*?\s+set\s+#{NAME}\s*)?(?:cycle\s+.*?\s+using\s+#{NAME}\s*)?/im
   INTO = /(?<![[:alnum:]_$])into\s+[[:alpha:]_]/i
   LABEL = /(?<![[:alnum:]_$])as\s+into(?![[:alnum:]_$])/i
@@ -34,7 +34,7 @@ module Pgtk::Stash::SampledRead
           '?'
         end
       end
-    return false unless SAMPLE.match?(words)
+    return false unless SAMPLE.match?(words.gsub(/\.\s+/, '.'))
     words.split(';').all? do |statement|
       next true if statement.strip.empty?
       read?(statement)
@@ -46,8 +46,14 @@ module Pgtk::Stash::SampledRead
     return false if WRITE_CTE.match?(statement) || INTO.match?(statement.gsub(LABEL, ' '))
     query = statement.sub(/\A\s*(?:\(\s*)*/, '')
     return READ.match?(query) unless /\Awith\b/i.match?(query)
-    tail = query.gsub(GROUP, '@').split(BODY, -1).last.sub(OPTIONS, '')
-    tail.start_with?('@') || READ.match?(tail)
+    tail = query.sub(/\Awith\b\s*(?:recursive\b\s*)?/i, '').gsub(GROUP, '@')
+    loop do
+      body = BODY.match(tail)
+      return false unless body
+      tail = body.post_match.sub(OPTIONS, '')
+      return tail.start_with?('@') || READ.match?(tail) unless tail.start_with?(',')
+      tail = tail.delete_prefix(',')
+    end
   end
   private_class_method :read?
 end

@@ -50,6 +50,44 @@ class TestStashSamples < Pgtk::Test
     end
   end
 
+  def test_draws_again_before_a_named_window
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      count = 0
+      run = pool.method(:exec)
+      dispatch =
+        lambda do |*args|
+          count += 1
+          run.call(*args)
+        end
+      pool.stub(:exec, dispatch) do
+        [
+          'WITH s AS (SELECT id FROM book TABLESAMPLE BERNOULLI(50))',
+          'WITH t AS (SELECT id FROM book TABLESAMPLE SYSTEM(50)), s AS MATERIALIZED (SELECT id FROM t)'
+        ].each do |prefix|
+          query = "#{prefix} SELECT row_number() OVER w FROM s WINDOW w AS (ORDER BY id)"
+          2.times { stash.exec(query) }
+        end
+      end
+      assert_equal(4, count)
+    end
+  end
+
+  def test_caches_a_qualified_column_named_tablesample
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('first')")
+      stash = Pgtk::Stash.new(pool)
+      ['b.tablesample', 'b . /* column */ tablesample'].each do |column|
+        query = %(SELECT #{column} IN (1, 2) FROM book AS b("tablesample"))
+        rows = stash.exec(query)
+        assert_equal(1, rows.size)
+        pool.stub(:exec, ->(*) { flunk('Qualified column bypassed the cache') }) do
+          assert_equal(rows, stash.exec(query))
+        end
+      end
+    end
+  end
+
   def test_preserves_cached_rows_and_sampled_writes
     fake_pool do |pool|
       pool.exec("INSERT INTO book (title) VALUES ('first')")
