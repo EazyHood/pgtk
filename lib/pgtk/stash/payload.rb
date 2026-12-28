@@ -9,7 +9,7 @@ class Pgtk::Stash; end
 
 # Size of the variable-length data retained in cached PostgreSQL results.
 #
-# Author:: EazyHood
+# Author:: https://github.com/EazyHood
 # Copyright:: Copyright (c) 2019-2026 Yegor Bugayenko
 # License:: MIT
 class Pgtk::Stash::Payload
