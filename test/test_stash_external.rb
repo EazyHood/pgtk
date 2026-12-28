@@ -16,6 +16,7 @@ class TestStashExternal < Pgtk::Test
       stash = Pgtk::Stash.new(pool, volatile: [:book])
       queries = [
         'SELECT title FROM book',
+        'SELECT title FROM shelf AS "JOIN" JOIN "book" ON true',
         'SELECT title FROM shelf JOIN public."book" ON true',
         'SELECT title FROM shelf, public.Book',
         'SELECT title FROM shelf JOIN ONLY public.book ON true'
@@ -33,6 +34,8 @@ class TestStashExternal < Pgtk::Test
       stash = Pgtk::Stash.new(pool, volatile: ['book'])
       q = "SELECT book AS title FROM shelf WHERE book = 'FROM book'"
       assert_same(stash.exec(q), stash.exec(q))
+      filtered = "SELECT * FROM shelf WHERE book IN ('a', 'b')"
+      assert_same(stash.exec(filtered), stash.exec(filtered))
       ordinary = Pgtk::Stash.new(pool)
       query = 'SELECT title FROM book'
       assert_same(ordinary.exec(query), ordinary.exec(query))
@@ -65,8 +68,21 @@ class TestStashExternal < Pgtk::Test
       stash = Pgtk::Stash.new(pool, volatile: ['editor  shelf'])
       query = ['SELECT id', 'FROM "editor  shelf"']
       assert_equal([{ 'id' => '7' }], stash.exec(query))
+      assert_equal('7', stash.exec('SELECT pg_backend_pid(), id FROM "editor  shelf"').first.fetch('id'))
       pool.exec('UPDATE "editor  shelf" SET id = 8')
       assert_equal([{ 'id' => '8' }], stash.exec(query))
+    end
+  end
+
+  def test_invalidates_inserts_from_volatile_tables
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE shelf (title TEXT)')
+      pool.exec("INSERT INTO book (title) VALUES ('new')")
+      stash = Pgtk::Stash.new(pool, volatile: [:book])
+      query = 'SELECT title FROM shelf'
+      assert_empty(stash.exec(query))
+      stash.exec('INSERT INTO shelf SELECT title FROM book')
+      assert_equal([{ 'title' => 'new' }], stash.exec(query))
     end
   end
 
