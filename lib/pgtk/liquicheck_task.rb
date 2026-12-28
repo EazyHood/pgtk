@@ -35,7 +35,7 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
     raise(ArgumentError, "Option 'pattern' is mandatory") if !@pattern || @pattern.empty?
     errors = {}
     Dir[File.join(File.expand_path(File.join(Dir.pwd, @dir)), @pattern)].each do |file|
-      inspect(errors, file) if File.file?(file)
+      inspect(errors, file) unless File.directory?(file)
     end
     report(errors)
   end
