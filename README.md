@@ -170,15 +170,15 @@ on conflict.
 Now you can fetch some data from the DB:
 
 ```ruby
-name = pgsql.exec('SELECT name FROM user WHERE id = $1', [id])[0]['name']
+name = pgsql.exec('SELECT name FROM users WHERE id = $1', [id])[0]['name']
 ```
 
 You may also use it when you need to run a transaction:
 
 ```ruby
 pgsql.transaction do |t|
-  t.exec('DELETE FROM user WHERE id = $1', [id])
-  t.exec('INSERT INTO user (name, phone) VALUES ($1, $2)', [name, phone])
+  t.exec('DELETE FROM users WHERE id = $1', [id])
+  t.exec('INSERT INTO users (name, phone) VALUES ($1, $2)', [name, phone])
 end
 ```
 
@@ -326,13 +326,15 @@ transient errors (network issues, connection problems, etc.):
 # This SELECT will be retried up to 3 times if it fails
 users = retry_pool.exec('SELECT * FROM users WHERE active = true')
 
-# Non-SELECT queries are NOT retried to prevent duplicate writes
+# This INSERT is retried only if checkout raises Pgtk::Pool::Busy
 retry_pool.exec('INSERT INTO logs (message) VALUES ($1)', ['User logged in'])
 ```
 
 Key features:
 
-1. Only `SELECT` queries are retried (to prevent duplicate data modifications)
+1. Once a statement is sent, only `SELECT` queries are retried.
+   If the pool raises `Pgtk::Pool::Busy` while waiting for a connection,
+   any statement can be retried because it has not reached the server.
 1. Retries happen immediately, except on `PG::ConnectionBad`,
    where an exponential backoff (50ms, 200ms, 1s) is applied
    between attempts to avoid amplifying upstream login storms

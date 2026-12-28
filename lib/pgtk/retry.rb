@@ -12,8 +12,8 @@ require_relative 'pool/busy'
 # operations a configurable number of times before giving up.
 #
 # This class implements the same interface as Pool but adds retry logic specifically
-# for SELECT queries. Non-SELECT queries are executed without retry to maintain
-# data integrity and avoid unintended side effects from duplicate writes.
+# for SELECT queries. Non-SELECT queries are executed without retry unless
+# the pool raises Pgtk::Pool::Busy before sending the statement.
 #
 # Basic usage:
 #
@@ -31,7 +31,7 @@ require_relative 'pool/busy'
 #     puts "Query failed after 3 attempts: #{e.message}"
 #   end
 #
-#   # Non-SELECT queries are not retried
+#   # Non-SELECT queries are not retried unless the pool raises Pgtk::Pool::Busy
 #   retry_pool.exec('UPDATE users SET active = true WHERE id = $1', [42])
 #
 #   # Transactions pass through without retry logic
@@ -84,8 +84,12 @@ class Pgtk::Retry
   end
 
   # Execute a SQL query with automatic retry on transient failures.
-  # Only SELECT queries are retried, since reads are idempotent.
-  # Non-SELECT queries propagate the original error immediately, even
+  # Only SELECT queries are retried, since reads are idempotent. The
+  # single exception is Pgtk::Pool::Busy, which is retried for every
+  # query type: it is raised while waiting for a free connection, thus
+  # the statement provably never reached the server and a second
+  # attempt cannot duplicate a write.
+  # Other non-SELECT queries propagate the original error immediately, even
   # on PG::ConnectionBad, because that error can be raised after the
   # server already received the query but before the acknowledgement
   # reached the client, and retrying a non-idempotent write could
@@ -93,8 +97,6 @@ class Pgtk::Retry
   # exponential backoff (see BACKOFFS) is applied between attempts, so
   # that a SELECT failing against an upstream pool that is in its
   # login-failure cache window does not amplify the storm.
-  # If checkout raises Pgtk::Pool::Busy, the pool has not dispatched the
-  # statement at all. Retry checkout for reads and writes in that case.
   #
   # @param [String] sql The SQL query with params inside (possibly)
   # @return [Array] Result rows
