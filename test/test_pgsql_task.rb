@@ -41,6 +41,31 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_releases_on_failed_docker_run
+    startup(:always, :run) do |ports, err|
+      assert_equal('docker run failed', err.message)
+      assert_equal([54_321], ports)
+    end
+  end
+
+  def test_checks_the_child_after_a_timeout
+    { exited: [54_321], running: [], unknown: [] }.each do |state, expected|
+      startup(:never, state) do |ports, err|
+        assert_includes(err.message, 'Failed to start PostgreSQL database server')
+        assert_equal(expected, ports, state.to_s)
+      end
+    end
+  end
+
+  def test_checks_the_container_after_a_timeout
+    { removed: [54_321], exited: [54_321], running: [], unknown: [] }.each do |state, expected|
+      startup(:always, state) do |ports, err|
+        assert_includes(err.message, 'Failed to start PostgreSQL Docker container')
+        assert_equal(expected, ports, state.to_s)
+      end
+    end
+  end
+
   def test_spawned_port
     pool = RandomPort::Pool::SINGLETON
     pool.acquire do |port|
@@ -215,6 +240,69 @@ class TestPgsqlTask < Pgtk::Test
           ).strip}"
         )
       )
+    end
+  end
+
+  private
+
+  def startup(docker, state)
+    Dir.mktmpdir do |dir|
+      name = :"pgsql_timeout_#{docker}_#{state}"
+      task = Pgtk::PgsqlTask.new(name)
+      task.dir = File.join(dir, 'pgsql')
+      task.yaml = File.join(dir, 'db.yml')
+      task.docker = docker
+      task.quiet = true
+      released = []
+      task.stub(:detect, true) do
+        task.stub(:at_exit, ->(&block) {}) do
+          task.stub(:qbash, shell(state, task.dir)) do
+            simulate(state, released) do
+              capture_io do
+                yield(released, assert_raises(IOError) { Rake::Task[name].invoke })
+                refute_path_exists(task.yaml)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  def simulate(state, released, &)
+    pool = RandomPort::Pool::SINGLETON
+    wait =
+      lambda do |pid, flag|
+        assert_equal([123, Process::WNOHANG], [pid, flag])
+        raise(Errno::ECHILD) if state == :unknown
+        pid if state == :exited
+      end
+    pool.stub(:acquire, 54_321) do
+      pool.stub(:release, ->(port) { released << port }) do
+        Process.stub(:spawn, 123) do
+          Process.stub(:waitpid, wait) do
+            WaitUtil.stub(:wait_for_condition, ->(*) { raise(WaitUtil::TimeoutError, 'not ready') }, &)
+          end
+        end
+      end
+    end
+  end
+
+  def shell(state, home)
+    lambda do |cmd, *args, **|
+      case cmd
+      when 'initdb'
+        Dir.mkdir(home)
+        %w[stdout stderr].each { |f| File.write(File.join(home, "#{f}.txt"), '') }
+      when 'docker'
+        assert_equal('run', args.first)
+        raise(IOError, 'docker run failed') if state == :run
+        'abc123'
+      else
+        assert_includes(cmd, '--filter id=abc123')
+        next ['', 1] if state == :unknown
+        [state == :removed ? '' : state.to_s, 0]
+      end
     end
   end
 end

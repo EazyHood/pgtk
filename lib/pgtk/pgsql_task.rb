@@ -90,15 +90,33 @@ class Pgtk::PgsqlTask < Rake::TaskLib
   end
 
   def launch(local, home, stdout, port)
-    started = false
+    stopped = nil
     if (local && @docker != :always) || @docker == :never
-      "in process ##{localize(home, stdout, port) { started = true }}"
+      "in process ##{localize(home, stdout, port) { |probe| stopped = probe }}"
     else
-      "in container #{dockerize(home, stdout, port) { started = true }}"
+      "in container #{dockerize(home, stdout, port) { |probe| stopped = probe }}"
     end
   rescue StandardError
-    RandomPort::Pool::SINGLETON.release(port) if @port.nil? && !started
+    RandomPort::Pool::SINGLETON.release(port) if @port.nil? && (!stopped || stopped.call)
     raise
+  end
+
+  # A failed readiness check alone cannot tell us whether a child is alive.
+  def exited?(pid)
+    Process.waitpid(pid, Process::WNOHANG) == pid
+  rescue SystemCallError
+    false
+  end
+
+  def removed?(container)
+    return false unless container
+    state, code = qbash(
+      "docker ps --all --no-trunc --filter id=#{Shellwords.escape(container)} --format '{{.State}}'",
+      both: true, accept: nil
+    )
+    code.zero? && (state.strip.empty? || %w[exited dead].include?(state.strip))
+  rescue StandardError
+    false
   end
 
   def save(port)
@@ -141,7 +159,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       @config.map { |k, v| "-c #{Shellwords.escape("#{k}=#{v}")}" },
       stdout:
     ).scan(/[a-f0-9]+\Z/).first
-    yield if block_given?
+    yield(-> { removed?(container) }) if block_given?
     File.write(File.join(home, 'docker-container'), container)
     at_exit do
       if qbash(
@@ -191,9 +209,11 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       "--port=#{port}"
     ].join(' ')
     pid = Process.spawn(cmd, $stdout => File.join(home, 'stdout.txt'), $stderr => File.join(home, 'stderr.txt'))
-    yield if block_given?
+    reaped = false
+    yield(-> { reaped = exited?(pid) }) if block_given?
     File.write(File.join(@dir, 'pid'), pid)
     at_exit do
+      next if reaped
       qbash("kill -TERM #{Shellwords.escape(pid)}", stdout:)
       puts("PostgreSQL killed in PID #{pid}") unless @quiet
     end
