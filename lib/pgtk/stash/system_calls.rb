@@ -9,7 +9,7 @@ require_relative '../../pgtk'
 
 class Pgtk::Stash; end
 
-# Recognize SELECTs that call PostgreSQL status functions without taking a writer lock.
+# Recognize reads of PostgreSQL status functions that need no writer lock.
 module Pgtk::Stash::SystemCalls
   FUNCTION = /\A"?pg_[[:alnum:]_]+"?\z/i
   private_constant :FUNCTION
