@@ -38,7 +38,9 @@ class Pgtk::Stash
 
   IDENT = '[a-z_][a-z0-9_]*'
 
-  ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
+  ALTS = [
+    'UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE(?: IF EXISTS)?(?: ONLY)?', 'DROP TABLE'
+  ].freeze
   ALTS_RE = Regexp.new("(?<=^|[\\s;])(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)", Regexp::IGNORECASE)
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
@@ -135,6 +137,8 @@ class Pgtk::Stash
     pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
+    elsif @changes&.key?(:tables)
+      @pool.exec(sql, params, result)
     else
       select(pure, params, result)
     end

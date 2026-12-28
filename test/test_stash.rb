@@ -121,14 +121,33 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_expires_the_target_of_alter_table_only
+    ['', 'IF EXISTS '].each do |guard|
+      fake_pool do |pool|
+        stash = cascade(pool)
+        read = 'SELECT * FROM assignments'
+        assert_equal([{ 'project' => '1' }], stash.exec(read))
+        stash.transaction do |tx|
+          tx.exec(
+            "ALTER TABLE #{guard}ONLY assignments ADD COLUMN note TEXT, " \
+            'ADD FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE'
+          )
+        end
+        assert_equal([{ 'project' => '1', 'note' => nil }], stash.exec(read))
+      end
+    end
+  end
+
   def test_discards_rolled_back_cascade
-    fake_pool do |pool|
+    fake_pool(2) do |pool|
       stash = cascade(pool)
       read = 'SELECT project FROM assignments'
       assert_raises(RuntimeError) do
         stash.transaction do |tx|
           tx.exec('ALTER TABLE assignments ADD FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE')
           tx.exec('DELETE FROM projects WHERE id = 1')
+          assert_empty(tx.exec(read))
+          assert_equal([{ 'project' => '1' }], stash.exec(read))
           assert_empty(tx.exec(read))
           raise(RuntimeError, 'Roll back the schema change')
         end
