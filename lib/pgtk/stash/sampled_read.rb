@@ -3,6 +3,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
+
 # Match SELECT statements that ask PostgreSQL to draw a table sample.
 module Pgtk::Stash::SampledRead
   HIDDEN = %r{
