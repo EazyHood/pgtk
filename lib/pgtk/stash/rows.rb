@@ -3,6 +3,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require_relative '../../pgtk'
+
+class Pgtk::Stash; end
+
 # Detach PostgreSQL row containers and decoded values from a cached result.
 module Pgtk::Stash::Rows
   def self.copy(value, seen = {}.compare_by_identity)
