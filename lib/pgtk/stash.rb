@@ -267,7 +267,7 @@ class Pgtk::Stash
 
   def schema?(sql)
     return false unless /\bcurrent_schemas?\b/i.match?(sql)
-    %r{--|/\*|\\|\$\w*\$}.match?(sql) || /\bcurrent_schemas?\b/i.match?(sql.gsub(/'(?:''|[^'])*'/, ' '))
+    %r{--|/\*|\\|\$\w*\$|"}.match?(sql) || /\bcurrent_schemas?\b/i.match?(sql.gsub(/'(?:''|[^'])*'/, ' '))
   end
 
   def cache(pure, key, params, result, ret, tables, marks)

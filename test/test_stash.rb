@@ -98,6 +98,22 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_reads_the_schema_after_a_quoted_alias
+    fake_pool do |pool|
+      pool.exec('CREATE SCHEMA archive')
+      stash = Pgtk::Stash.new(pool)
+      sql = <<~SQL
+        SELECT count(*) AS "Today's total", current_schema, current_schemas(false), 'books' AS label FROM book
+      SQL
+      stash.exec('SET search_path TO public')
+      assert_equal(%w[public {public}], stash.exec(sql).first.values_at('current_schema', 'current_schemas'))
+      stash.exec('SET search_path TO archive, public')
+      row = stash.exec(sql).first
+      assert_equal('archive', row.fetch('current_schema'))
+      assert_equal('{archive,public}', row.fetch('current_schemas'))
+    end
+  end
+
   def test_reads_schema_functions_without_a_table
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
