@@ -132,24 +132,44 @@ class Pgtk::Retry
     return false unless /nextval|setval|U&"/i.match?(query)
     scan = StringScanner.new(query)
     function = false
+    aliased = false
     until scan.eos?
-      next if scan.skip(/\s+|--[^\r\n]*/)
-      if scan.skip(%r{/\*})
-        return true unless comment?(scan)
-        next
-      end
+      return true unless space?(scan)
+      break if scan.eos?
       return true if function && scan.peek(1) == '('
-      return true if scan.match?(/U&"/i)
-      if (tag = scan.scan(DOLLAR_TAG))
-        return true unless scan.skip_until(Regexp.new(Regexp.escape(tag)))
-        function = false
-      else
-        token = scan.scan(SQL_TOKEN) || scan.getch
-        return true if token.start_with?("'") && token.include?('\\')
-        function = /\A(?:"(?:setval|nextval)"|setval|nextval)\z/i.match?(token)
-      end
+      token = word(scan)
+      return true unless token
+      function = !aliased && (token.match?(/\AU&"/i) || token.match?(/\A(?:"(?:setval|nextval)"|setval|nextval)\z/i))
+      aliased = token.casecmp?('as')
     end
     false
+  end
+
+  def word(scan)
+    if (tag = scan.scan(DOLLAR_TAG))
+      return tag if scan.skip_until(Regexp.new(Regexp.escape(tag)))
+      return
+    end
+    return unicode(scan) if scan.match?(/U&"/i)
+    token = scan.scan(SQL_TOKEN) || scan.getch
+    return if token.start_with?("'") && token.include?('\\')
+    token
+  end
+
+  def unicode(scan)
+    name = scan.scan(/U&"(?:[^"]|"")*"/i)
+    return unless name && space?(scan)
+    return name unless scan.skip(/UESCAPE\b/i)
+    return unless space?(scan) && scan.skip(/'(?:''|[^'])*'/)
+    name
+  end
+
+  def space?(scan)
+    loop do
+      next if scan.skip(/\s+|--[^\r\n]*/)
+      return true unless scan.skip(%r{/\*})
+      return false unless comment?(scan)
+    end
   end
 
   def comment?(scan)

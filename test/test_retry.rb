@@ -114,6 +114,42 @@ class TestRetry < Pgtk::Test
     assert_equal([query, query], queries)
   end
 
+  def test_retries_reads_with_aliases
+    [
+      'SELECT * FROM (VALUES (1)) AS nextval(id)',
+      'SELECT 1 AS U&"total"',
+      %q(SELECT 1 AS U&"to!0074al" UESCAPE '!'),
+      'SELECT * FROM (VALUES (1)) AS /* alias */ "setval"(id)'
+    ].each do |query|
+      calls = []
+      pool = Object.new
+      pool.define_singleton_method(:exec) do |sql|
+        calls << sql
+        raise(PG::ConnectionBad, 'lost read') if calls.one?
+        'read'
+      end
+      assert_equal('read', Pgtk::Retry.new(pool).exec(query), query)
+      assert_equal([query, query], calls)
+    end
+  end
+
+  def test_dispatches_unicode_sequence_calls_once
+    [
+      %q{SELECT U&"set\0076al"('shipment_no', 100)},
+      %q{SELECT U&"ne!0078tval" /* custom */ UESCAPE '!' ('shipment_no')},
+      %q{SELECT 1 AS U&"total", nextval('shipment_no')}
+    ].each do |query|
+      calls = []
+      pool = Object.new
+      pool.define_singleton_method(:exec) do |sql|
+        calls << sql
+        raise(PG::ConnectionBad, 'lost acknowledgement')
+      end
+      assert_raises(PG::ConnectionBad) { Pgtk::Retry.new(pool).exec(query) }
+      assert_equal([query], calls)
+    end
+  end
+
   def test_dispatches_nextval_once
     calls = []
     pool = Object.new
