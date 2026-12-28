@@ -14,6 +14,24 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestPgsqlTask < Pgtk::Test
+  def test_rejects_missing_local_postgresql
+    Dir.mktmpdir do |dir|
+      home = File.join(dir, 'pgsql')
+      Dir.mkdir(home)
+      task = Pgtk::PgsqlTask.new(:requires_local_postgres)
+      task.dir = home
+      task.yaml = File.join(dir, 'config.yml')
+      task.docker = :never
+      task.fresh = true
+      task.stub(:detect, ->(backend) { backend == :docker }) do
+        task.stub(:acquire, -> { flunk('port allocation should follow backend validation') }) do
+          assert_raises(ArgumentError) { task.__send__(:run) }
+        end
+      end
+      assert_path_exists(home)
+    end
+  end
+
   def test_docker_waits_for_database_connection
     task = Pgtk::PgsqlTask.new(:docker_readiness)
     connection = Minitest::Mock.new
@@ -105,14 +123,16 @@ class TestPgsqlTask < Pgtk::Test
         t.dbname = 'test'
         t.yaml = File.join(dir, 'cfg.yml')
         t.quiet = true
-        t.config = { log_directory: 'log', logging_collector: 'on', log_statement: 'all', log_filename: 'pgsql.log' }
+        t.config = {
+          log_directory: 'pgtk-logs', logging_collector: 'on', log_statement: 'all', log_filename: 'pgsql.log'
+        }
       end
       Rake::Task['p3'].invoke
       config = YAML.load_file(File.join(dir, 'cfg.yml')).fetch('pgsql')
       assert(config.fetch('url').start_with?('jdbc:postgresql://localhost'))
       PG.connect(config.except('url')) do |pg|
         assert_equal('all', pg.exec('SHOW log_statement').getvalue(0, 0))
-        assert_equal('log/pgsql.log', pg.exec('SELECT pg_current_logfile()').getvalue(0, 0))
+        assert_equal('pgtk-logs/pgsql.log', pg.exec('SELECT pg_current_logfile()').getvalue(0, 0))
       end
     end
   end
