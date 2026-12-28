@@ -42,38 +42,25 @@ class Pgtk::Pool::Txn
   # @param [String] query The SQL query with params inside (possibly)
   # @param [Array] args List of arguments
   # @param [Integer] result Should be 0 for text results, 1 for binary
-  # @yield [Hash] Rows
-  def exec(query, args = [], result = 0, &)
-    return execute(query, args, result, &) unless @guard
-    @guard.call { execute(query, args, result, &) }
-  end
-
-  private
-
-  def execute(query, args, result)
+  # The guard protects the connection until the result is materialized.
+  # The caller may wait for the next checkout while reading the rows.
+  # @yield [PG::Result] Rows
+  def exec(query, args = [], result = 0)
     start = Time.now
     sql = query.is_a?(Array) ? query.join(' ') : query
-    @conn.instance_variable_set(:@pgtk_last_query, sql)
-    @conn.instance_variable_set(:@pgtk_started_at, start)
+    statement =
+      proc do
+        @conn.instance_variable_set(:@pgtk_last_query, sql)
+        @conn.instance_variable_set(:@pgtk_started_at, start)
+        args.empty? ? @conn.exec(sql) : @conn.exec_params(sql, args, result)
+      end
     begin
-      out =
-        if args.empty?
-          @conn.exec(sql) do |res|
-            if block_given?
-              yield(res)
-            else
-              res.each.to_a
-            end
-          end
-        else
-          @conn.exec_params(sql, args, result) do |res|
-            if block_given?
-              yield(res)
-            else
-              res.each.to_a
-            end
-          end
-        end
+      rows = @guard ? @guard.call(&statement) : statement.call
+      begin
+        out = block_given? ? yield(rows) : rows.each.to_a
+      ensure
+        rows.clear
+      end
     rescue StandardError => e
       @log.error("#{sql} -> #{e.message}")
       raise(e)

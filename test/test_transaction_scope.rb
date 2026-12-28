@@ -51,6 +51,54 @@ class TestTransactionScope < Pgtk::Test
     end
   end
 
+  def test_releases_before_yielding_results
+    fake_pool do |pool|
+      [[], [7]].each do |args|
+        ready = Concurrent::Event.new
+        resume = Concurrent::Event.new
+        worker = nil
+        pool.transaction do |txn|
+          worker =
+            Thread.new do
+              txn.exec(args.empty? ? 'SELECT 7' : 'SELECT $1::int', args) do |rows|
+                ready.set
+                next unless resume.wait(5)
+                assert_equal('7', rows.getvalue(0, 0))
+                assert_raises(IOError) { txn.exec('SELECT 9') }
+                rows
+              end
+            end
+          assert(ready.wait(5))
+        end
+        pool.transaction do |current|
+          resume.set
+          refute_nil(worker.join(5))
+          refute_nil(worker.value, 'The callback timed out waiting for checkout')
+          assert_predicate(worker.value, :cleared?)
+          assert_equal('8', current.exec('SELECT 8 AS n').first['n'])
+        end
+      ensure
+        resume&.set
+        worker&.join(5)
+      end
+    end
+  end
+
+  def test_clears_results_after_an_exception
+    fake_pool do |pool|
+      saved = nil
+      pool.transaction do |txn|
+        assert_raises(ArgumentError) do
+          txn.exec('SELECT 1') do |rows|
+            saved = rows
+            raise(ArgumentError, 'stop')
+          end
+        end
+        assert_predicate(saved, :cleared?)
+      end
+    end
+  end
+
   def test_accepts_nested_results
     fake_pool do |pool|
       value =
