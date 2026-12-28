@@ -72,7 +72,9 @@ class Pgtk::PgsqlTask < Rake::TaskLib
   def destination(path)
     File.realdirpath(path)
   rescue Errno::ENOENT
-    File.expand_path(path)
+    parent = File.dirname(path)
+    raise if parent == path
+    File.expand_path(File.join(destination(parent), File.basename(path)))
   end
 
   def preflight(local, docker)

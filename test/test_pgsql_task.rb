@@ -47,6 +47,25 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_rejects_yaml_alias_below_a_missing_parent
+    Dir.mktmpdir do |root|
+      real = File.join(root, 'real')
+      link = File.join(root, 'alias')
+      Dir.mkdir(real)
+      File.symlink(real, link)
+      task = Pgtk::PgsqlTask.new(:aliased_yaml_home)
+      task.dir = File.join(real, 'new', 'pg')
+      task.yaml = File.join(link, 'new', 'pg')
+      task.docker = :always
+      task.stub(:detect, true) do
+        task.stub(:acquire, -> { flunk('An aliased directory must be rejected before port allocation') }) do
+          assert_includes(assert_raises(ArgumentError) { Rake::Task[:aliased_yaml_home].invoke }.message, task.yaml)
+        end
+      end
+      refute_path_exists(File.join(real, 'new'))
+    end
+  end
+
   def test_writes_inside_fresh_cluster
     Dir.mktmpdir do |root|
       task = Pgtk::PgsqlTask.new(:fresh_yaml_child)
