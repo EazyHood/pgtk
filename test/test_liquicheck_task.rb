@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require 'nokogiri'
-require 'qbash'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'nokogiri'
+require 'qbash'
 require 'tmpdir'
 require_relative '../lib/pgtk/liquicheck_task'
 require_relative 'test__helper'
@@ -71,22 +71,25 @@ class TestLiquicheckTask < Pgtk::Test
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, 'Rakefile'), rakefile)
       good = '001-http2.xml'
-      bad = '002-32bit.xml'
+      hyphenated = '002-32-bit.xml'
       numbered = '003-2fa.xml'
       dated = '2025-11-12.xml'
       populate(
         dir,
         good => { logical_file_path: good, id: '001-test', author: 'Ada', context: 'test' },
-        bad => { logical_file_path: bad, id: '00232', author: 'Ada' },
+        hyphenated => { logical_file_path: hyphenated, id: '00232', author: 'Ada' },
         numbered => { logical_file_path: numbered, id: '003', author: 'Ada' },
         dated => { logical_file_path: dated, id: '20251112', author: 'Ada' }
       )
       out, code = qbash("cd #{Shellwords.escape(dir)} && bundle exec rake liquicheck", accept: nil, both: true)
       assert_equal(1, code)
-      assert_includes(out, 'ID "00232" is not the beginning of a logicalFilePath "002-32bit.xml"')
+      assert_includes(out, 'ID "00232" is not the beginning of a logicalFilePath "002-32-bit.xml"')
       refute_includes(out, good)
       refute_includes(out, numbered)
       refute_includes(out, dated)
+      populate(dir, hyphenated => { logical_file_path: hyphenated, id: '002', author: 'Ada' })
+      out, code = qbash("cd #{Shellwords.escape(dir)} && bundle exec rake liquicheck", accept: nil, both: true)
+      assert_equal(0, code, out)
     end
   end
 

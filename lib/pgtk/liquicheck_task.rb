@@ -73,11 +73,17 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
       demand(id, 'ID is empty')
       demand(path, 'logicalFilePath is empty')
       confirm(
-        path[/\A\d+(?:[-_.]\d+)*(?=[-_.]|\z)/]&.delete('_.-') || path.gsub(/[-_.a-z]/, ''),
+        prefix(path),
         /\A#{id.gsub(/[-a-z]/, '')}\z/,
         "ID #{id.inspect} is not the beginning of a logicalFilePath #{path.inspect}"
       )
     end
+  end
+
+  def prefix(path)
+    date = path[/\A\d{4}-\d{2}-\d{2}(?=[-_.]|\z)/]
+    return date.delete('-') if date
+    path[/\A\d+/] || path.gsub(/[-_.a-z]/, '')
   end
 
   def report(errors)
