@@ -14,6 +14,24 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestPgsqlTask < Pgtk::Test
+  def test_rejects_missing_local_postgresql
+    Dir.mktmpdir do |dir|
+      home = File.join(dir, 'pgsql')
+      Dir.mkdir(home)
+      task = Pgtk::PgsqlTask.new(:requires_local_postgres)
+      task.dir = home
+      task.yaml = File.join(dir, 'config.yml')
+      task.docker = :never
+      task.fresh = true
+      task.stub(:detect, ->(backend) { backend == :docker }) do
+        task.stub(:acquire, -> { flunk('port allocation should follow backend validation') }) do
+          assert_raises(ArgumentError) { task.__send__(:run) }
+        end
+      end
+      assert_path_exists(home)
+    end
+  end
+
   def test_docker_waits_for_database_connection
     task = Pgtk::PgsqlTask.new(:docker_readiness)
     connection = Minitest::Mock.new
@@ -96,17 +114,40 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
-  def test_reserves_ports_across_independent_pools
+  def test_delays_a_second_port_probe
     task = Pgtk::PgsqlTask.new(:port_reservations)
     task.quiet = true
-    ports = []
+    fallback = RandomPort::Pool::SINGLETON.acquire
+    started = Queue.new
+    probes = Queue.new
+    released = []
+    other = nil
+    server = nil
     task.__send__(:acquire) do |first|
-      ports << first
-      RandomPort::Pool.stub_const(:SINGLETON, RandomPort::Pool.new(start: first)) do
-        task.__send__(:acquire) { |second| ports << second }
+      pool = Object.new
+      choices = [first, fallback]
+      pool.define_singleton_method(:acquire) do
+        probes << true
+        choices.shift
       end
+      pool.define_singleton_method(:release) { |port| released << port }
+      other =
+        Thread.new do
+          RandomPort::Pool.stub_const(:SINGLETON, pool) do
+            started << true
+            task.__send__(:acquire) { |port| port }
+          end
+        end
+      assert(started.pop(timeout: 5))
+      assert_nil(probes.pop(timeout: 0.25))
+      server = TCPServer.new('127.0.0.1', first)
     end
-    assert_equal(2, ports.uniq.size)
+    assert_equal(fallback, other.value)
+    assert_equal([server.addr[1]], released)
+  ensure
+    other&.join
+    server&.close
+    RandomPort::Pool::SINGLETON.release(fallback) if fallback
   end
 
   def test_rechecks_each_address_family

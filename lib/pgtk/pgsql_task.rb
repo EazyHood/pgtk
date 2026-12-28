@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require 'English'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'English'
 require 'cgi'
 require 'pg'
 require 'qbash'
@@ -14,6 +14,7 @@ require 'securerandom'
 require 'shellwords'
 require 'socket'
 require 'tempfile'
+require 'tmpdir'
 require 'waitutil'
 require 'yaml'
 require_relative '../pgtk'
@@ -72,43 +73,52 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     if @docker == :always && !docker
       raise(ArgumentError, 'You cannot force Docker to run, because it is not installed locally')
     end
+    if @docker == :never && !local
+      raise(ArgumentError, 'Local PostgreSQL is required when Docker is disabled')
+    end
     raise(ArgumentError, "Option 'dir' is mandatory") unless @dir
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
   end
 
-  # An automatically chosen TCP port must remain available for PostgreSQL to bind.
-  # Hold the corresponding loopback UDP port until startup to coordinate Rake processes.
+  # The pool probes TCP itself. A second task must not probe until the first
+  # server is listening. Keep the same lock file for all waiting processes.
   def acquire
     unless @port.nil?
       puts("Required TCP port #{@port} is used for PostgreSQL server") unless @quiet
       return yield(@port)
     end
+    File.open(File.join(Dir.tmpdir, 'pgtk-pgsql.lock'), 'a', 0o600) do |lock|
+      lock.flock(File::LOCK_EX)
+      yield(available)
+    end
+  end
+
+  def available
     pool = RandomPort::Pool::SINGLETON
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 4
     loop do
-      UDPSocket.open do |marker|
-        port = pool.acquire
-        begin
-          marker.bind('127.0.0.1', port)
-          TCPServer.new('0.0.0.0', port).close
-          probe(port)
-        rescue SystemCallError => e
-          pool.release(port)
-          raise unless e.is_a?(Errno::EADDRINUSE)
-          if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
-            raise(RandomPort::Pool::Timeout, 'No automatic PostgreSQL port could be reserved for startup')
-          end
-          next
+      port = pool.acquire
+      begin
+        TCPServer.new('0.0.0.0', port).close
+        TCPServer.new('127.0.0.1', port).close
+        probe(port)
+      rescue SystemCallError => e
+        pool.release(port)
+        raise unless e.is_a?(Errno::EADDRINUSE)
+        if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          raise(RandomPort::Pool::Timeout, 'No automatic PostgreSQL port could be reserved for startup')
         end
-        puts("Random TCP port #{port} is used for PostgreSQL server") unless @quiet
-        return yield(port)
+        next
       end
+      puts("Random TCP port #{port} is used for PostgreSQL server") unless @quiet
+      return port
     end
   end
 
   # A host with IPv6 enabled may already have a PostgreSQL listener on another address.
   def probe(port)
     TCPServer.new('::', port).close
+    TCPServer.new('::1', port).close
   rescue Errno::EAFNOSUPPORT, Errno::EADDRNOTAVAIL, Errno::EPROTONOSUPPORT
     nil
   end
