@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash_inheritance'
 
 # Database query cache implementation.
 #
@@ -37,14 +38,12 @@ class Pgtk::Stash
   ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
   ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
 
-  ONLY_PREFIX = "\\s*\\(?\\s*(?:#{IDENT}\\s*\\.\\s*)*".freeze
-  READS_RE = Regexp.new("(?<=^|\\s)(?i:FROM|JOIN)\\s+(?:(?i:ONLY)\\b#{ONLY_PREFIX})?(#{IDENT})(?!\\s*\\.)(?=[\\s;)]|$)")
-  UNTRACKED_ONLY = Regexp.new("(?i:\\b(?:FROM|JOIN)\\s+ONLY)\\b(?!#{ONLY_PREFIX}#{IDENT}(?!\\s*\\.)(?=[\\s;)]|$))")
-  private_constant :ONLY_PREFIX, :UNTRACKED_ONLY
+  SOURCE = '(?<=^|\s)(?:FROM|JOIN)\s'
+  ONLY_READ = "#{SOURCE}(?i:ONLY)\\b\\s*\\(?\\s*(#{IDENT})(?!\\s*\\.)(?=[\\s;)]|$)".freeze
+  READS_RE = Regexp.new("#{ONLY_READ}|#{SOURCE}(#{IDENT})(?=\\s|;|$)")
+  UNTRACKED_ONLY = Regexp.new("(?!#{ONLY_READ})(?i:\\b(?:FROM|JOIN)\\s+ONLY\\b|,\\s*ONLY\\b)")
 
-  SEPARATOR = ' --%*@#~($-- '
-
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR
+  private_constant :SOURCE, :ONLY_READ, :UNTRACKED_ONLY, :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE
 
   # Initialize a new Stash with query caching.
   #
@@ -80,6 +79,7 @@ class Pgtk::Stash
     @stash = stash
     @stash[:table_mod] ||= {}
     @stash[:table_inflight] ||= {}
+    @stash[:inheritance] ||= {}
     @loog = loog
     @entrance = entrance
     @refill = refill
@@ -98,6 +98,7 @@ class Pgtk::Stash
   def start!
     @pool.start!
     cascade!
+    inheritance!
     launch!
   end
 
@@ -224,9 +225,8 @@ class Pgtk::Stash
   end
 
   def modify(pure, params, result)
-    tables = pure.scan(ALTS_RE).flatten
-    tables.uniq!
-    affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
+    tables = related(pure.scan(ALTS_RE).flatten)
+    affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
@@ -256,10 +256,10 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
-    key = params.join(SEPARATOR)
+    key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
-      tables = pure.scan(READS_RE).flatten
+      tables = pure.scan(READS_RE).map { |only, plain| only || plain }
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
@@ -393,7 +393,7 @@ class Pgtk::Stash
   end
 
   def replenish(query)
-    tables = query.scan(READS_RE).flatten
+    tables = query.scan(READS_RE).map { |only, plain| only || plain }
     tables.uniq!
     pinned = nil
     snapshot =
