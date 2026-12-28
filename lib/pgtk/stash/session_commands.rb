@@ -11,7 +11,7 @@ class Pgtk::Stash; end
 # Keep batches on the normal path so writes still invalidate their tables.
 module Pgtk::Stash::SessionCommands
   COMMAND = /(?:DECLARE|FETCH|MOVE|CLOSE|UNLISTEN|LISTEN|NOTIFY)\b/i
-  SINGLE = /\A\s*#{COMMAND}[^;]*;?\s*\z/
+  SINGLE = /\A[\s;]*#{COMMAND}[^;]*+(?:;[\s;]*)?\z/
   HIDDEN = %r{
     (?<![[:alnum:]_$[:^ascii:]])[eE]'(?:''|\\.|[^'\\])*' | '(?:''|[^'])*' | "(?:""|[^"])*" |
     (?<![[:alnum:]_$[:^ascii:]])(?<tag>\$(?:[[:alpha:]_[:^ascii:]][[:alnum:]_[:^ascii:]]*)?\$).*?\k<tag> |

@@ -11,15 +11,16 @@ class TestStashCursors < Pgtk::Test
   def test_advances_a_cursor_after_commit
     fake_pool do |pool|
       pool.exec("INSERT INTO book (title) VALUES ('A'), ('B')")
-      pool.transaction do |session|
-        session.exec('DECLARE page CURSOR WITH HOLD FOR SELECT title FROM book ORDER BY id')
+      ['FETCH NEXT FROM page', 'FETCH NEXT FROM page;;', '; /* ; */ ; FETCH NEXT FROM page; ;'].each do |query|
+        pool.transaction do |session|
+          session.exec('DECLARE page CURSOR WITH HOLD FOR SELECT title FROM book ORDER BY id')
+        end
+        stash = Pgtk::Stash.new(pool)
+        assert_equal([{ 'title' => 'A' }], stash.exec(query))
+        assert_equal([{ 'title' => 'B' }], stash.exec(query))
+        assert_empty(stash.exec(query))
+        stash.exec('CLOSE page')
       end
-      stash = Pgtk::Stash.new(pool)
-      query = 'FETCH NEXT FROM page'
-      assert_equal([{ 'title' => 'A' }], stash.exec(query))
-      assert_equal([{ 'title' => 'B' }], stash.exec(query))
-      assert_empty(stash.exec(query))
-      stash.exec('CLOSE page')
     end
   end
 
