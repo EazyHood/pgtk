@@ -20,6 +20,17 @@ class TestRetryEffects < Pgtk::Test
     end
   end
 
+  def test_sends_one_notification_after_distinct_on
+    sessions do |pool, other|
+      other.exec('LISTEN changes')
+      error = lost(pool, "SELECT DISTINCT ON (x) pg_notify('changes', 'event') FROM (VALUES (1)) AS t(x)")
+      assert_equal('changes', other.wait_for_notify(1))
+      assert_nil(other.wait_for_notify(0.1))
+      assert_instance_of(PG::ConnectionBad, error)
+      assert_equal('lost reply', error.message)
+    end
+  end
+
   def test_reports_an_escaped_function_call
     sessions do |pool, other|
       other.exec('LISTEN changes')
@@ -35,6 +46,22 @@ class TestRetryEffects < Pgtk::Test
     fake_pool do |pool|
       ['AS pg_notify(v)', 'pg_advisory_lock(v)'].each do |name|
         assert_equal([{ 'v' => '1' }], interrupted(pool).exec("SELECT * FROM (VALUES (1)) #{name}"))
+      end
+    end
+  end
+
+  def test_retries_a_read_with_a_named_relation
+    fake_pool do |pool|
+      [
+        'SELECT v FROM pg_catalog.pg_class pg_notify(v)',
+        'SELECT v FROM pg_class AS pg_notify(v)',
+        'SELECT v FROM (pg_catalog.pg_class AS pg_notify(v) CROSS JOIN (VALUES (1)) AS x(n))',
+        'SELECT v FROM (pg_catalog.pg_class pg_notify(v) CROSS JOIN (VALUES (1)) AS x(n))',
+        'SELECT v FROM (VALUES (1)) a(x) JOIN pg_class pg_notify(v) ON a.x = 1',
+        'SELECT v FROM (VALUES (1)) a(x), pg_catalog.pg_class pg_notify(v)'
+      ].each do |sql|
+        query = "#{sql} ORDER BY v LIMIT 1"
+        assert_equal(pool.exec(query), interrupted(pool).exec(query))
       end
     end
   end
