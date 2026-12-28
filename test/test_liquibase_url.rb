@@ -12,7 +12,7 @@ class TestLiquibaseUrl < Pgtk::Test
     fake_config do |file|
       conf = YAML.load_file(file).fetch('pgsql')
       userinfo = "#{conf.fetch('user')}:#{URI.encode_www_form_component(conf.fetch('password')).gsub('+', '%20')}"
-      url = "postgres://#{userinfo}@#{conf.fetch('host')}:#{conf.fetch('port')}/test?sslmode=disable"
+      url = "postgres://#{userinfo}@#{conf.fetch('host')}:#{conf.fetch('port')}/test?sslmode=DISABLE"
       refute_includes(userinfo, ' ')
       Dir.mktmpdir do |dir|
         xml = File.join(dir, 'master.xml')
@@ -59,6 +59,42 @@ class TestLiquibaseUrl < Pgtk::Test
     assert_equal('Invalid PostgreSQL DATABASE_URL', error.message)
     refute_includes(error.message, 'private')
     assert_raises(ArgumentError) { Pgtk::LiquibaseTask::DatabaseUrl.config('postgres://u@host/db?bogus=1') }
+  end
+
+  def test_rejects_ambiguous_targets_before_migration
+    [
+      'postgres://u@db1,db2:5433/app',
+      'postgres://u@db1/app?sslmode=bogus'
+    ].each do |url|
+      task = Pgtk::LiquibaseTask.new(:invalid_target)
+      task.master = File.expand_path('../test-resources/master.xml', __dir__)
+      task.stub(:migrate, ->(*) { flunk('Migration started') }) do
+        with_url(url) { assert_raises(ArgumentError) { task.__send__(:run) } }
+      end
+    end
+  end
+
+  def test_uses_the_same_ssl_mode_for_both_clients
+    config = Pgtk::LiquibaseTask::DatabaseUrl.config('postgres://u@db1/app?sslmode=REQUIRE').fetch('pgsql')
+    assert_equal('jdbc:postgresql://db1:5432/app?sslmode=require', config.fetch('url'))
+    assert_equal('postgresql:///app?sslmode=require', config.fetch('dump_url'))
+  end
+
+  def test_ignores_host_address_for_url_dumps
+    previous = ENV.fetch('PGHOSTADDR', nil)
+    ENV['PGHOSTADDR'] = '192.0.2.2'
+    task = Pgtk::LiquibaseTask.new(:address_override)
+    with_url('postgres://u@db1/app') do
+      yml = task.__send__(:config)
+      task.stub(:qbash, ->(*_args, env:, **) { env }) do
+        assert_equal('', task.__send__(:pgdump, yml, 'db1', 'pwd')['PGHOSTADDR'])
+        task.yaml = yml
+        refute_includes(task.__send__(:pgdump, yml, 'db1', 'pwd'), 'PGHOSTADDR')
+      end
+    end
+    assert_equal('192.0.2.2', ENV.fetch('PGHOSTADDR'))
+  ensure
+    ENV['PGHOSTADDR'] = previous
   end
 
   private

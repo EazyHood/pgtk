@@ -18,6 +18,7 @@ module Pgtk::LiquibaseTask::DatabaseUrl
     unless %w[postgres postgresql].include?(uri.scheme) && uri.host && %r{\A/[^/]+\z}.match?(uri.path) && !uri.fragment
       raise(ArgumentError, 'DATABASE_URL must identify a PostgreSQL host and database')
     end
+    raise(ArgumentError, 'DATABASE_URL must specify a single host') if decode(uri.hostname).include?(',')
     query = options(uri.query)
     config = credentials(uri, query)
     raise(ArgumentError, 'Unsupported DATABASE_URL connection option') unless (query.keys - OPTIONS.keys).empty?
@@ -35,11 +36,20 @@ module Pgtk::LiquibaseTask::DatabaseUrl
   end
 
   def self.options(query)
-    (query || '').split('&').to_h do |pair|
-      key, val = pair.split('=', 2)
-      raise(ArgumentError, 'DATABASE_URL contains an invalid query option') unless val
-      [decode(key), decode(val)]
+    params =
+      (query || '').split('&').to_h do |pair|
+        key, val = pair.split('=', 2)
+        raise(ArgumentError, 'DATABASE_URL contains an invalid query option') unless val
+        [decode(key), decode(val)]
+      end
+    if params.key?('sslmode')
+      mode = params.fetch('sslmode').downcase
+      unless %w[disable allow prefer require verify-ca verify-full].include?(mode)
+        raise(ArgumentError, 'Invalid sslmode in DATABASE_URL')
+      end
+      params['sslmode'] = mode
     end
+    params
   end
 
   def self.credentials(uri, query)

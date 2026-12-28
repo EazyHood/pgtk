@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require 'English'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'English'
 require 'donce'
 require 'loog'
 require 'os'
@@ -141,6 +141,8 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
   end
 
   def pgdump(yml, host, password)
+    env = { 'PGPASSWORD' => password }
+    env['PGHOSTADDR'] = '' unless @yaml
     qbash(
       'pg_dump',
       '-h', Shellwords.escape(host),
@@ -149,7 +151,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
       '-d', Shellwords.escape(yml.dig('pgsql', 'dump_url') || yml.dig('pgsql', 'dbname')),
       '-n', 'public',
       '--schema-only',
-      env: { 'PGPASSWORD' => password },
+      env:,
       stdout: @quiet ? Loog::NULL : Loog::REGULAR,
       stderr: Loog::REGULAR
     )
