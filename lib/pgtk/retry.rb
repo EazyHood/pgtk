@@ -51,13 +51,13 @@ require_relative 'impatient'
 class Pgtk::Retry
   BACKOFFS = [0.05, 0.2, 1.0].freeze
   CTE_WRITES = /\b(?:insert|update|delete|merge|into|for|nextval|setval)\b/i
-  CTE_COLUMNS = /\A\s*WITH\s+(?:RECURSIVE\s+)?[\w$]+\s*\([\w$,\s]+\)(?=\s+AS\b)/i
   CTE_NAME = /\A\s*WITH\s+(?:RECURSIVE\s+)?([[:alpha:]_][[:alnum:]_$]*)\s*(?:\([\w$,\s]+\))?\s+AS\b/i
   CTE_CALL = /(?:(?<schema>[[:alnum:]_$]+)\s*\.\s*)?(?<name>[[:alnum:]_$]+)\s*\(/i
   AGGREGATES = %w[count sum avg min max].freeze
-  CLAUSES = %w[as materialized select from where join on and or in exists not].freeze
+  CLAUSES = %w[as select from where join on and or in exists not].freeze
+  OPERATORS = %w[+ - * / % ^ = < > <= >= <> !=].freeze
   TRANSIENT = [PG::ConnectionBad, PG::TRDeadlockDetected, PG::TRSerializationFailure, Pgtk::Impatient::TooSlow].freeze
-  private_constant :CTE_WRITES, :CTE_COLUMNS, :CTE_NAME, :CTE_CALL, :AGGREGATES, :CLAUSES, :TRANSIENT
+  private_constant :CTE_WRITES, :CTE_NAME, :CTE_CALL, :AGGREGATES, :CLAUSES, :OPERATORS, :TRANSIENT
 
   # Constructor.
   #
@@ -129,15 +129,19 @@ class Pgtk::Retry
 
   # Accept a single WITH query containing SELECT and no write or locking
   # clause. Ambiguous punctuation and words inside literals can suppress a retry.
+  # A field reference can invoke a function on the whole row. Permit a dot
+  # only for an explicitly qualified aggregate call.
   def cte?(query)
     sql = query.rstrip.delete_suffix(';')
     label = CTE_NAME.match(sql)
     return false unless label && /\bSELECT\b/i.match?(sql)
-    body = sql.sub(CTE_COLUMNS, 'WITH')
+    body = sql[label.end(0)..].sub(/\A\s*(?:NOT\s+)?MATERIALIZED\b/i, '')
     return false if %r{;|,|::|/\*|--|"|\\|\$[[:alpha:]_]*\$}.match?(body) || CTE_WRITES.match?(body)
+    return false if body.scan(%r{[-+*/%^=<>~!@#&|?`]+}).any? { |op| !OPERATORS.include?(op) }
+    return false if body.gsub(/\bpg_catalog\s*\.\s*(?=\w+\s*\()/i, '').include?('.')
     return false if /\b(?:from|join|table)\b(?!\s+#{Regexp.escape(label[1])}(?![[:alnum:]_$]|\s*\.))/i.match?(body)
     unless /\A\s*WITH\s+RECURSIVE\b/i.match?(sql)
-      definition = /\A\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(([^()'"]*)\)\s*SELECT\b/i.match(sql[label.end(0)..])
+      definition = /\A\s*\(([^()'"]*)\)\s*SELECT\b/i.match(body)
       return false unless definition && !/\b(?:from|join|table)\b/i.match?(definition[1])
     end
     body.scan(CTE_CALL).all? do |schema, name|

@@ -8,18 +8,6 @@ require_relative '../lib/pgtk/retry'
 require_relative 'test__helper'
 
 class TestRetryCte < Pgtk::Test
-  def interrupted(pool, calls)
-    proxy = Object.new
-    proxy.define_singleton_method(:exec) do |sql, *args|
-      calls << sql
-      pool.exec(sql, *args).tap do
-        raise(PG::ConnectionBad, 'response lost after execution') if calls.one?
-      end
-    end
-    Pgtk::Retry.new(proxy)
-  end
-  private :interrupted
-
   def test_retries_recursive_reads
     fake_pool do |pool|
       sql = [
@@ -71,6 +59,54 @@ class TestRetryCte < Pgtk::Test
     end
   end
 
+  def test_distinguishes_a_function_named_materialized
+    fake_pool do |pool|
+      pool.exec(<<~SQL)
+        CREATE FUNCTION materialized() RETURNS void LANGUAGE SQL VOLATILE AS
+        $$ INSERT INTO book (title) VALUES ('once') $$
+      SQL
+      single(pool, 'WITH x AS (SELECT 1) SELECT materialized() FROM x')
+    end
+  end
+
+  def test_preserves_side_effects_of_field_notation
+    fake_pool do |pool|
+      pool.exec(<<~SQL)
+        CREATE FUNCTION add_book(record) RETURNS integer LANGUAGE plpgsql VOLATILE AS $$
+        BEGIN
+          INSERT INTO book (title) VALUES ('once');
+          RETURN 1;
+        END
+        $$
+      SQL
+      single(pool, 'WITH x AS (SELECT 1 AS n) SELECT x.add_book FROM x')
+    end
+  end
+
+  def test_preserves_side_effects_of_a_custom_operator
+    fake_pool do |pool|
+      pool.exec(<<~SQL)
+        CREATE FUNCTION add_book(integer, integer) RETURNS integer LANGUAGE SQL VOLATILE AS $$
+          INSERT INTO book (title) VALUES ('once');
+          SELECT $1 + $2
+        $$
+      SQL
+      pool.exec('CREATE OPERATOR ### (FUNCTION = add_book, LEFTARG = integer, RIGHTARG = integer)')
+      single(pool, 'WITH x AS (SELECT 1 AS n) SELECT n ### 2 FROM x')
+    end
+  end
+
+  def test_retries_materialization_hints_in_the_header
+    fake_pool do |pool|
+      ['MATERIALIZED', 'NOT MATERIALIZED'].each do |hint|
+        sql = "WITH x AS #{hint} (SELECT 1 AS n) SELECT n FROM x"
+        calls = []
+        assert_equal([{ 'n' => '1' }], interrupted(pool, calls).exec(sql))
+        assert_equal([sql, sql], calls)
+      end
+    end
+  end
+
   def test_preserves_indirect_sequence_advances
     fake_pool do |pool|
       pool.exec('CREATE SEQUENCE ticket')
@@ -104,5 +140,28 @@ class TestRetryCte < Pgtk::Test
       assert_equal([{ 'n' => '42' }], interrupted(pool, calls).exec(sql))
       assert_equal([sql, sql], calls)
     end
+  end
+
+  private
+
+  def interrupted(pool, calls, failure = PG::ConnectionBad.new('response lost after execution'))
+    proxy = Object.new
+    proxy.define_singleton_method(:exec) do |sql, *args|
+      calls << sql
+      pool.exec(sql, *args).tap do
+        raise(failure) if calls.one?
+      end
+    end
+    Pgtk::Retry.new(proxy)
+  end
+
+  def single(pool, sql)
+    calls = []
+    failure = PG::ConnectionBad.new('response lost after execution')
+    assert_raises(PG::ConnectionBad) do
+      interrupted(pool, calls, failure).exec(sql)
+    end.then { |raised| assert_same(failure, raised) }
+    assert_equal([sql], calls)
+    assert_equal([{ 'title' => 'once' }], pool.exec('SELECT title FROM book'))
   end
 end
