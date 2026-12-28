@@ -254,17 +254,17 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
-    return @pool.exec(pure, params, result) if @stash.fetch(:routines, 0).positive?
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
-    ret = @stash.dig(:queries, pure, key, :ret)
-    if ret.nil? || @stash.dig(:queries, pure, key, :stale)
+    busy, generation, ret = snapshot(pure, key)
+    return @pool.exec(pure, params, result) if busy
+    if ret.nil?
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
-      marks = (tables + [:routine]).to_h { |t| [t, @stash[:table_mod][t]] }
+      marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }.merge(routine: generation)
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
-    bump(pure, key) if @stash.dig(:queries, pure, key)
+    bump(pure, key)
     ret
   end
 

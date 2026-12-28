@@ -35,10 +35,48 @@ class TestStashPlans < Pgtk::Test
       stash = Pgtk::Stash.new(pool)
       visits = 'SELECT title FROM visits'
       assert_empty(stash.exec(visits))
-      2.times { stash.exec('EXPLAIN (ANALYZE, COSTS OFF) SELECT visit(title) FROM book') }
-      assert_equal([{ 'title' => 'A' }] * 2, pool.exec(visits))
-      assert_equal(pool.exec(visits), stash.exec(visits))
-      assert_same(stash.exec(visits), stash.exec(visits))
+      pair = [{ 'title' => 'A' }] * 2
+      [
+        'EXPLAIN (ANALYZE, COSTS OFF) SELECT visit(title) FROM book',
+        'SELECT 1; EXPLAIN ANALYZE SELECT visit(title) FROM book',
+        '; /* empty */ EXPLAIN ANALYSE SELECT visit(title) FROM book',
+        'EXPLAIN ("analyze") SELECT visit(title) FROM book'
+      ].each_with_index do |plan, index|
+        2.times { stash.exec(plan) }
+        assert_equal(pair * (index + 1), pool.exec(visits))
+        assert_equal(pool.exec(visits), stash.exec(visits))
+        assert_same(stash.exec(visits), stash.exec(visits))
+      end
+    end
+  end
+
+  def test_preserves_cached_rows_for_plain_plans
+    fake_pool(2) do |pool|
+      stash = Pgtk::Stash.new(pool)
+      read = 'SELECT title FROM book'
+      rows = stash.exec(read)
+      stash.exec("EXPLAIN SELECT 'analyze'")
+      assert_same(rows, stash.exec(read))
+      stash.transaction do |session|
+        session.exec("EXPLAIN (ANALYZE false) SELECT 'a; EXPLAIN ANALYZE'")
+        assert_same(rows, stash.exec(read))
+      end
+      assert_same(rows, stash.exec(read))
+    end
+  end
+
+  def test_skips_old_snapshots_after_analysis
+    fake_pool(2) do |pool|
+      pool.exec('CREATE TABLE visits (title text)')
+      stash = Pgtk::Stash.new(pool)
+      read = 'SELECT title FROM visits'
+      stash.transaction do |session|
+        session.exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+        assert_empty(session.exec('SELECT title FROM book'))
+        stash.exec("EXPLAIN ANALYZE INSERT INTO visits VALUES ('new')")
+        assert_empty(session.exec(read))
+      end
+      assert_equal([{ 'title' => 'new' }], stash.exec(read))
     end
   end
 
