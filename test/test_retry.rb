@@ -49,7 +49,7 @@ class TestRetry < Pgtk::Test
       [
         ['SELECT pg_catalog.LO_FROM_BYTEA /* allocate */', '(0, $1) AS oid'],
         'SELECT U&"l\006F_from_bytea"(0, $1) AS oid',
-        %q{SELECT pg_catalog.u&"lo!+00005Ffrom_bytea" UESCAPE '!' (0, $1) AS oid},
+        %q{SELECT pg_catalog.u&"l!+00006F_from_bytea" UESCAPE '!' (0, $1) AS oid},
         'SELECT U&"l!006F_from_bytea" UESCAPE $$!$$ (0, $1) AS oid',
         %q{SELECT U&"l!006F_from_bytea" UESCAPE E'\x21' (0, $1) AS oid},
         'SELECT * FROM lo_from_bytea(0, $1) AS allocated(oid)',
