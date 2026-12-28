@@ -28,6 +28,7 @@ class TestLiquibaseUrl < Pgtk::Test
         Pgtk::LiquibaseTask.new(name) do |task|
           task.master = xml
           task.schema = schema
+          task.docker = ENV['GITHUB_WORKFLOW'] == 'docker' ? :always : :maybe
           task.quiet = true
         end
         with_url(url) { Rake::Task[name].invoke }
