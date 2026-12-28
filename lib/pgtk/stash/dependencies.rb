@@ -18,7 +18,17 @@ module Pgtk::Stash::Dependencies
   TARGET = /\s*(?:ONLY(?![[:alnum:]_$])\s*\(?\s*)?#{RELATION}/i
   QUOTED = /'(?:''|[^'])*'|"(?:[^"]|"")*"/
 
-  ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
+  HIDDEN = %r{
+    (?<![[:alnum:]_$[:^ascii:]])[eE]'(?:''|\\.|[^'\\])*' | '(?:''|[^'])*' | "(?:""|[^"])*" |
+    (?<![[:alnum:]_$[:^ascii:]])(?<tag>\$(?:[[:alpha:]_[:^ascii:]][[:alnum:]_[:^ascii:]]*)?\$).*?\k<tag> |
+    --[^\r\n]* | (?<block>/\*(?:[^*/]++|/(?!\*)|\*(?!/)|\g<block>)*\*/)
+  }mx
+  TRUNCATE = /(?:\A|;)\s*TRUNCATE(?![[:alnum:]_$])(?:\s+TABLE(?![[:alnum:]_$]))?/i
+  FIRST = /\G#{TARGET}/
+  MORE = /\G\s*\)?\s*\*?\s*,#{TARGET}/
+  private_constant :HIDDEN, :TRUNCATE, :FIRST, :MORE
+
+  ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'ALTER TABLE', 'DROP TABLE'].freeze
   ALTS_RE = /(?<![[:alnum:]_$])(?:#{ALTS.join('|').gsub(' ', '\\s+')})(?![[:alnum:]_$])#{TARGET}/i
 
   READS_RE = /(?<![[:alnum:]_$])(?:FROM|JOIN)(?![[:alnum:]_$])#{TARGET}(?=\s|[*,);]|$)/i
@@ -30,6 +40,7 @@ module Pgtk::Stash::Dependencies
   # Include comma-separated relations even after a JOIN predicate. Later SQL
   # expressions may add conservative dependencies that trigger an extra refresh.
   def self.reads(sql)
+    sql = visible(sql)
     first = READS_RE.match(sql)
     return [] unless first
     ids = sql.scan(READS_RE).flatten
@@ -38,7 +49,16 @@ module Pgtk::Stash::Dependencies
   end
 
   def self.writes(sql)
-    names(sql.scan(ALTS_RE).flatten)
+    sql = visible(sql)
+    ids = sql.scan(ALTS_RE).flatten
+    sql.scan(TRUNCATE) do
+      item = FIRST.match(sql, Regexp.last_match.end(0))
+      while item
+        ids << item[1]
+        item = MORE.match(sql, item.end(0))
+      end
+    end
+    names(ids)
   end
 
   def self.modification?(sql)
@@ -48,10 +68,14 @@ module Pgtk::Stash::Dependencies
     MIXED_MODS.match?(sql.gsub(QUOTED, ' '))
   end
 
+  def self.visible(sql)
+    sql.gsub(HIDDEN) { |token| token.start_with?('"') ? token : ' ' }
+  end
+
   def self.names(ids)
     ids.map! { |id| id.start_with?('"') ? id[1...-1].gsub('""', '"') : id.downcase }
     ids.uniq
   end
 
-  private_class_method :names
+  private_class_method :names, :visible
 end

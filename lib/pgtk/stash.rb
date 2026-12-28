@@ -110,7 +110,7 @@ class Pgtk::Stash
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
     sql = query.is_a?(Array) ? query.join(' ') : query
-    pure = sql.include?('"') ? sql.strip : sql.gsub(/\s+/, ' ').strip
+    pure = sql.include?('"') || sql.include?('--') ? sql.strip : sql.gsub(/\s+/, ' ').strip
     if Dependencies.modification?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
@@ -246,7 +246,7 @@ class Pgtk::Stash
       tables = Dependencies.reads(pure)
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
-      cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
+      cache(pure, key, params, result, ret, tables, marks) unless /\sNOW\(\)\s/.match?(pure)
     end
     bump(pure, key) if @stash.dig(:queries, pure, key)
     ret

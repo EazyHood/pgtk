@@ -24,6 +24,46 @@ class TestStashSchemas < Pgtk::Test
     end
   end
 
+  def test_expires_each_qualified_truncate_target
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE shelf (n integer)')
+      stash = Pgtk::Stash.new(pool)
+      [['public.', ''], ['', 'public.']].each do |read, write|
+        stash.exec("INSERT INTO book (title) VALUES ('old')")
+        stash.exec('INSERT INTO shelf VALUES (1)')
+        books = "SELECT title FROM #{read}book"
+        shelves = "SELECT n FROM #{read}shelf"
+        refute_empty(stash.exec(books))
+        refute_empty(stash.exec(shelves))
+        stash.exec("TRUNCATE TABLE #{write}book, ONLY #{write}shelf")
+        assert_empty(stash.exec(books))
+        assert_empty(stash.exec(shelves))
+      end
+    end
+  end
+
+  def test_ignores_comments_before_the_target
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('old')")
+      stash = Pgtk::Stash.new(pool)
+      read = 'SELECT title FROM book'
+      assert_equal('old', stash.exec(read).first['title'])
+      stash.exec("UPDATE /* audit */ public.book SET title = 'new'")
+      assert_equal('new', stash.exec(read).first['title'])
+      stash.exec("UPDATE -- keep the newline\n public.book SET title = 'last'")
+      assert_equal('last', stash.exec(read).first['title'])
+    end
+  end
+
+  def test_does_not_cache_a_multiline_clock
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('a')")
+      stash = Pgtk::Stash.new(pool)
+      query = "SELECT NOW()\nFROM \"book\""
+      refute_same(stash.exec(query), stash.exec(query))
+    end
+  end
+
   def test_tracks_quoted_schema_names
     fake_pool do |pool|
       pool.exec('CREATE SCHEMA "Other.Scope"')
