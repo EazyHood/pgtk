@@ -85,7 +85,6 @@ class TestWire < Pgtk::Test
     fake_config do |f|
       c = YAML.load_file(f)
       c['pgsql']['application_name'] = "pgtk_#{SecureRandom.hex(4)}"
-      c['pgsql']['description'] = 'Shared configuration for a test database'
       File.write(f, YAML.dump(c))
       assert_equal(
         c['pgsql']['application_name'],
@@ -94,11 +93,30 @@ class TestWire < Pgtk::Test
         )[0]['current_setting'],
         'extra YAML keys must reach PG.connect'
       )
+    end
+  end
+
+  def test_rejects_unknown_yaml_options
+    fake_config do |f|
+      c = YAML.load_file(f)
+      c['pgsql']['ssl_mode'] = 'require'
+      File.write(f, YAML.dump(c))
+      assert_raises(PG::Error) { Pgtk::Wire::Yaml.new(f).connection }
+    end
+  end
+
+  def test_explicit_kwargs_win_over_yaml
+    fake_config do |f|
+      c = YAML.load_file(f)
+      c['pgsql']['application_name'] = 'from_yaml'
+      File.write(f, YAML.dump(c))
+      explicit = "pgtk_#{SecureRandom.hex(4)}"
       assert_equal(
-        'override',
-        Pgtk::Wire::Yaml.new(f, application_name: 'override').connection.exec(
+        explicit,
+        Pgtk::Wire::Yaml.new(f, application_name: explicit).connection.exec(
           "SELECT current_setting('application_name')"
-        )[0]['current_setting']
+        )[0]['current_setting'],
+        'explicit kwargs must override YAML options on conflict'
       )
     end
   end

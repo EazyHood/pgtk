@@ -142,7 +142,7 @@ variable `DATABASE_URL`, formatted like
 pgsql = Pgtk::Pool.new(Pgtk::Wire::Env.new)
 ```
 
-Both `Pgtk::Wire::Direct` and `Pgtk::Wire::Env` accept extra keyword
+`Pgtk::Wire::Direct`, `Pgtk::Wire::Env` and `Pgtk::Wire::Yaml` accept extra keyword
 arguments and forward them to `PG.connect`, so any
 [libpq parameter](https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-PARAMKEYWORDS)
 can be passed through (`sslmode`, `connect_timeout`, `keepalives`,
@@ -157,6 +157,23 @@ Pgtk::Wire::Direct.new(
 Pgtk::Wire::Env.new('DATABASE_URL', sslmode: 'require', keepalives: 1)
 ```
 
+`Pgtk::Wire::Yaml` also reads connection options from the selected YAML node:
+
+```yaml
+pgsql:
+  host: db.example.com
+  port: 5432
+  dbname: app
+  user: app
+  password: example
+  sslmode: require
+  connect_timeout: 5
+```
+
+Explicit keyword arguments take precedence. For example,
+`Pgtk::Wire::Yaml.new('db.yml', connect_timeout: 10)` uses ten seconds.
+Keep unrelated settings outside `pgsql`, since libpq rejects unknown options.
+
 `Pgtk::Wire::Env` also honors the URL query string, so options can be
 configured from the environment alone:
 
@@ -170,15 +187,15 @@ on conflict.
 Now you can fetch some data from the DB:
 
 ```ruby
-name = pgsql.exec('SELECT name FROM user WHERE id = $1', [id])[0]['name']
+name = pgsql.exec('SELECT name FROM users WHERE id = $1', [id])[0]['name']
 ```
 
 You may also use it when you need to run a transaction:
 
 ```ruby
 pgsql.transaction do |t|
-  t.exec('DELETE FROM user WHERE id = $1', [id])
-  t.exec('INSERT INTO user (name, phone) VALUES ($1, $2)', [name, phone])
+  t.exec('DELETE FROM users WHERE id = $1', [id])
+  t.exec('INSERT INTO users (name, phone) VALUES ($1, $2)', [name, phone])
 end
 ```
 
