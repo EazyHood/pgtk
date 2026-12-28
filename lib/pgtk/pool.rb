@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require 'loog'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
 require 'ellipsized'
+require 'loog'
 require 'pg'
 require 'tago'
 require_relative '../pgtk'
@@ -63,15 +63,15 @@ class Pgtk::Pool
   #
   # @param [Pgtk::Wire] wire The wire
   # @param [Integer] max Total amount of PostgreSQL connections in the pool
-  # @param [Numeric] timeout Finite, non-negative seconds to wait for a free connection. Zero checks immediately.
+  # @param [Numeric] timeout Seconds to wait for a free connection (0 to 86,400). Zero checks immediately.
   # @param [Numeric, nil] idle Seconds of idleness after which to validate
   #   a connection on checkout, or +nil+ to disable validation
   # @param [Object] log The log
   def initialize(wire, max: 8, timeout: 1, idle: 60, log: Loog::NULL)
     @wire = wire
     @max = max
-    unless timeout.is_a?(Numeric) && timeout.real? && timeout.finite? && !timeout.negative?
-      raise(ArgumentError, "Pool timeout must be a finite, non-negative number of seconds, got #{timeout.inspect}")
+    unless timeout.is_a?(Numeric) && timeout.real? && timeout.finite? && timeout.between?(0, 86_400)
+      raise(ArgumentError, "Pool timeout must be between 0 and 86,400 seconds (one day), got #{timeout.inspect}")
     end
     @idle = idle
     @log = log

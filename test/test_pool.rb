@@ -185,6 +185,26 @@ class TestPool < Pgtk::Test
     end
   end
 
+  def test_rejects_invalid_waits
+    [-1, 86_401, 1e19, 10**400, Float::NAN, Float::INFINITY, Complex(1, 2), '1', nil].each do |wait|
+      assert_raises(ArgumentError) { Pgtk::Pool.new(Object.new, timeout: wait) }.then do |error|
+        assert_includes(error.message, 'timeout')
+      end
+    end
+  end
+
+  def test_preserves_immediate_checkout
+    fake_config do |f|
+      pool = Pgtk::Pool.new(Pgtk::Wire::Yaml.new(f), max: 1, timeout: 0)
+      pool.start!
+      assert_equal('1', pool.exec('SELECT 1 AS n')[0]['n'])
+    end
+  end
+
+  def test_accepts_fractional_timeout
+    assert_instance_of(Pgtk::Pool, Pgtk::Pool.new(Object.new, timeout: Rational(1, 4)))
+  end
+
   def test_raises_busy_on_connection_timeout
     fake_config do |f|
       pool = Pgtk::Pool.new(Pgtk::Wire::Yaml.new(f), max: 1, timeout: 0.1, log: Loog::NULL)
