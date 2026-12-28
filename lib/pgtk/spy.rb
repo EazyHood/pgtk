@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require 'loog'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'loog'
 require 'pg'
 require_relative '../pgtk'
 require_relative 'wire'
@@ -87,6 +87,11 @@ class Pgtk::Spy
   end
 
   # Run a transaction with spying on each SQL query.
+  # The observer sees ordinary queries before execution. It also sees
+  # START TRANSACTION, COMMIT and ROLLBACK after PostgreSQL has finished
+  # each command. An observer error after COMMIT reaches the caller when
+  # the changes are already saved. An error observing ROLLBACK is logged
+  # without replacing the original exception.
   #
   # @yield [Pgtk::Spy] Yields a spy transaction
   # @return [Object] Result of the block

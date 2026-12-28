@@ -43,7 +43,12 @@ class Pgtk::Pool::Txn
         end
         raise
       end
-    notify(command == 'BEGIN' ? sql : command, start)
+    begin
+      notify(command, start)
+    rescue StandardError => e
+      raise unless command == 'ROLLBACK'
+      @log.warn("Observer failed after ROLLBACK: #{e.message}")
+    end
     command
   end
 

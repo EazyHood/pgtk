@@ -3,6 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'stringio'
 require_relative '../lib/pgtk/pool'
 require_relative '../lib/pgtk/retry'
 require_relative '../lib/pgtk/spy'
@@ -60,6 +61,26 @@ class TestSpyBoundaries < Pgtk::Test
         end
       end.then { |result| assert_equal(:left, result) }
       assert_equal(['START TRANSACTION', INSERT, 'ROLLBACK'], events)
+      assert_equal('0', pool.exec(COUNT).first.fetch('n'))
+    end
+  end
+
+  def test_reports_observer_failure_after_rollback
+    log = StringIO.new
+    fake_pool(log: Logger.new(log)) do |pool|
+      spy =
+        Pgtk::Spy.new(pool) do |sql, _|
+          raise(RuntimeError, 'observer stopped') if sql == 'ROLLBACK'
+        end
+      error = RuntimeError.new('transaction stopped')
+      assert_raises(RuntimeError) do
+        spy.transaction do |tx|
+          tx.exec(INSERT)
+          raise(error)
+        end
+      end.then { |raised| assert_same(error, raised) }
+      assert_includes(log.string, 'Observer failed after ROLLBACK: observer stopped')
+      refute_includes(log.string, 'Failed to rollback transaction')
       assert_equal('0', pool.exec(COUNT).first.fetch('n'))
     end
   end

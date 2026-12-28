@@ -170,15 +170,15 @@ on conflict.
 Now you can fetch some data from the DB:
 
 ```ruby
-name = pgsql.exec('SELECT name FROM user WHERE id = $1', [id])[0]['name']
+name = pgsql.exec('SELECT name FROM users WHERE id = $1', [id])[0]['name']
 ```
 
 You may also use it when you need to run a transaction:
 
 ```ruby
 pgsql.transaction do |t|
-  t.exec('DELETE FROM user WHERE id = $1', [id])
-  t.exec('INSERT INTO user (name, phone) VALUES ($1, $2)', [name, phone])
+  t.exec('DELETE FROM users WHERE id = $1', [id])
+  t.exec('INSERT INTO users (name, phone) VALUES ($1, $2)', [name, phone])
 end
 ```
 
@@ -213,6 +213,13 @@ pool = Pgtk::Spy.new(pool) do |sql|
   # here, save this "sql" somewhere
 end
 ```
+
+A spy reports ordinary queries before they run. Inside a transaction the
+block also receives `START TRANSACTION`, `COMMIT` and `ROLLBACK` after
+PostgreSQL finishes each command. Include these events when counting
+queries. If the observer raises after `COMMIT`, the caller sees the error
+even though the changes are already saved. After `ROLLBACK` the pool logs
+observer errors and preserves the original transaction error.
 
 ## Query Timeouts with `Pgtk::Impatient`
 
