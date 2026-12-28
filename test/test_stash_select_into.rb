@@ -18,6 +18,35 @@ class TestStashSelectInto < Pgtk::Test
     end
   end
 
+  def test_accepts_a_write_keyword_as_an_alias
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT title AS update INTO snapshot FROM book'
+      stash.exec(query)
+      assert_raises(PG::DuplicateTable) { stash.exec(query) }
+    end
+  end
+
+  def test_handles_an_enclosed_select
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      query = '(SELECT title INTO snapshot FROM book )'
+      stash.exec(query)
+      assert_raises(PG::DuplicateTable) { stash.exec(query) }
+    end
+  end
+
+  def test_invalidates_a_shadowed_table
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE snapshot AS SELECT 1 AS id')
+      stash = Pgtk::Stash.new(pool)
+      read = 'SELECT id FROM snapshot'
+      assert_equal('1', stash.exec(read).first.fetch('id'))
+      stash.exec('SELECT 2 AS id INTO LOCAL TEMP TABLE snapshot')
+      assert_equal('2', stash.exec(read).first.fetch('id'))
+    end
+  end
+
   def test_invalidates_recreated_relations
     fake_pool do |pool|
       pool.exec('CREATE TABLE snapshot (id INT)')

@@ -12,30 +12,40 @@ class Pgtk::Stash; end
 module Pgtk::Stash::SelectInto
   WORD = /[[:alpha:]_][[:alnum:]_$]*/
   QUOTED = /"(?:[^"]|"")*"/
-  MODIFIERS = %w[temp temporary unlogged table].freeze
-  private_constant :WORD, :QUOTED, :MODIFIERS
+  private_constant :WORD, :QUOTED
 
   def self.targets(sql)
     return unless /\binto\b/i.match?(sql)
     scan = StringScanner.new(sql)
-    return unless %w[select with].include?(token(scan)&.downcase)
+    first = token(scan)
+    first = token(scan) while first == '('
+    return unless %w[select with].include?(first&.downcase)
+    previous = first
     destinations = []
     writes = []
     while (word = token(scan))
-      target =
+      if word.casecmp?('into')
+        destinations << relation(scan, create: !previous.casecmp?('insert'))
+      elsif previous == '('
         case word.downcase
-        when 'into' then destinations
-        when 'update' then writes
-        when 'delete' then writes if token(scan)&.casecmp?('from')
+        when 'update' then writes << relation(scan)
+        when 'delete' then writes << relation(scan) if token(scan)&.casecmp?('from')
         end
-      target << relation(scan) if target
+      end
+      previous = word
     end
     (destinations + writes).compact unless destinations.empty?
   end
 
-  def self.relation(scan)
+  def self.relation(scan, create: false)
     name = token(scan)
-    name = token(scan) while MODIFIERS.include?(name&.downcase) || name&.casecmp?('only') || name == '('
+    if create
+      name = token(scan) if %w[local global].include?(name&.downcase)
+      name = token(scan) if %w[temp temporary unlogged].include?(name&.downcase)
+      name = token(scan) if name&.casecmp?('table')
+    else
+      name = token(scan) while name&.casecmp?('only') || name == '('
+    end
     loop do
       offset = scan.pos
       if token(scan) == '.'
