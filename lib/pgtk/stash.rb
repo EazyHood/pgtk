@@ -251,17 +251,17 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
-    return @pool.exec(pure, params, result) if @stash.fetch(:pending_drops, 0).positive?
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
-    ret = @stash.dig(:queries, pure, key, :ret)
-    if ret.nil? || @stash.dig(:queries, pure, key, :stale)
+    ret, pending = lookup(pure, key)
+    return @pool.exec(pure, params, result) if pending
+    if ret.nil?
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
       marks = (tables + [:schema]).to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
-    bump(pure, key) if @stash.dig(:queries, pure, key)
+    bump(pure, key)
     ret
   end
 

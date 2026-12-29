@@ -23,11 +23,15 @@ module Pgtk::Stash::SchemaDrop
     begin
       return @pool.exec(sql, params, result).tap { dropped! } unless block_given?
       notified = false
-      @pool.exec(sql, params, result) do |rows|
-        dropped!
-        notified = true
-        yield(rows)
-      end.tap { dropped! unless notified }
+      value =
+        @pool.exec(sql, params, result) do |rows|
+          dropped!
+          notified = true
+          yield(rows)
+        end
+      return value if notified
+      dropped!
+      value
     rescue PG::Error => e
       dropped! if e.is_a?(PG::ConnectionBad) || /(?:\A|;)\s*(?:COMMIT|END)\b/i.match?(commands)
       raise
@@ -56,6 +60,14 @@ module Pgtk::Stash::SchemaDrop
   end
 
   private
+
+  def lookup(pure, key)
+    @entrance.with_read_lock do
+      return [nil, true] if @stash.fetch(:pending_drops, 0).positive?
+      entry = @stash.dig(:queries, pure, key)
+      [entry && !entry[:stale] ? entry[:ret] : nil, false]
+    end
+  end
 
   def observe(&block)
     @observer = block

@@ -54,6 +54,51 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_preserves_the_schema_drop_result
+    fake_pool do |pool|
+      shelf(pool)
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT title FROM catalog_page'
+      stash.exec(query)
+      value = BasicObject.new
+      assert_same(value, stash.exec('DROP SCHEMA shelf CASCADE') { value })
+      assert_raises(PG::UndefinedTable) { stash.exec(query) }
+    end
+  end
+
+  def test_reads_one_entry_during_a_schema_drop
+    fake_pool(2) do |pool|
+      shelf(pool)
+      query = 'SELECT title FROM catalog_page'
+      lock = Concurrent::ReentrantReadWriteLock.new
+      data = { queries: {}, tables: {} }
+      stash = Pgtk::Stash.new(pool, stash: data, entrance: lock, refill: nil)
+      assert_equal('previous', stash.exec(query).first['title'])
+      stash.exec("UPDATE catalog_page SET title = 'retired'")
+      drop = nil
+      first = Thread.current
+      ready = Queue.new
+      data.define_singleton_method(:dig) do |*keys|
+        super(*keys).tap do
+          next if drop || keys.first != :queries || Thread.current != first
+          drop =
+            Thread.new do
+              free = lock.try_write_lock
+              lock.release_write_lock if free
+              ready << free
+              stash.exec('DROP SCHEMA shelf CASCADE')
+            end
+          drop.value if ready.pop
+        end
+      end
+      lock.define_singleton_method(:with_read_lock) do |&block|
+        super(&block).tap { drop.value if drop && Thread.current == first }
+      end
+      assert_raises(PG::UndefinedTable) { stash.exec(query) }
+      refute_nil(drop)
+    end
+  end
+
   def test_preserves_failed_schema_drop
     fake_pool do |pool|
       shelf(pool)
