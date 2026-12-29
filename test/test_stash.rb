@@ -593,19 +593,63 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_indexes_reads_before_trigger_discovery
+    fake_pool do |pool|
+      trigger(pool)
+      pool.start!
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      query = 'SELECT item FROM recorded'
+      assert_empty(stash.exec(query))
+      stash.start!
+      stash.exec('INSERT INTO orders VALUES (11)')
+      assert_equal([{ 'item' => '11' }], stash.exec(query))
+    end
+  end
+
+  def test_expires_a_trigger_refill_on_commit
+    fake_pool(2) do |pool|
+      trigger(pool)
+      reads = []
+      stash = Pgtk::Stash.new(HookedPool.new(pool, reads.method(:push)), refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      query = 'SELECT item FROM recorded'
+      assert_empty(stash.exec(query))
+      stash.transaction do |txn|
+        txn.exec('INSERT INTO orders VALUES (13)')
+        stash.__send__(:replenish, query)
+        workers = stash.instance_variable_get(:@tpool)
+        workers.shutdown
+        assert(workers.wait_for_termination(10))
+        assert_equal(2, reads.count(query))
+        assert_empty(stash.exec(query))
+        assert_equal(2, reads.count(query))
+      end
+      assert_equal([{ 'item' => '13' }], stash.exec(query))
+    end
+  end
+
+  def test_keeps_trigger_rows_private_on_rollback
+    fake_pool do |pool|
+      trigger(pool)
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      query = 'SELECT item FROM recorded'
+      assert_raises(RuntimeError) do
+        stash.transaction do |txn|
+          txn.exec('INSERT INTO orders VALUES (17)')
+          assert_raises(ArgumentError) { txn.exec('SELECT 1;') }
+          assert_raises(ArgumentError) { txn.exec('SELECT * FROM generate_series(1, 5);') }
+          assert_equal([{ 'item' => '17' }], txn.exec(query))
+          raise(RuntimeError, 'rollback')
+        end
+      end
+      assert_empty(stash.exec(query))
+    end
+  end
+
   def test_expires_audit_rows_after_a_trigger_runs
     fake_pool do |pool|
-      pool.exec('CREATE TABLE orders (id INTEGER)')
-      pool.exec('CREATE TABLE recorded (item INTEGER)')
-      pool.exec(<<~SQL)
-        CREATE FUNCTION record_order() RETURNS trigger AS $$
-        BEGIN
-          INSERT INTO recorded VALUES (NEW.id);
-          RETURN NEW;
-        END
-        $$ LANGUAGE plpgsql
-      SQL
-      pool.exec('CREATE TRIGGER record AFTER INSERT ON orders FOR EACH ROW EXECUTE FUNCTION record_order()')
+      trigger(pool)
       reads = []
       query = 'SELECT item FROM recorded'
       stash = Pgtk::Stash.new(HookedPool.new(pool, reads.method(:push)), refill: nil, capping: nil, retirement: nil)
@@ -661,6 +705,20 @@ class TestStash < Pgtk::Test
   end
 
   private
+
+  def trigger(pool)
+    pool.exec('CREATE TABLE orders (id INTEGER)')
+    pool.exec('CREATE TABLE recorded (item INTEGER)')
+    pool.exec(<<~SQL)
+      CREATE FUNCTION record_order() RETURNS trigger AS $$
+      BEGIN
+        INSERT INTO recorded VALUES (NEW.id);
+        RETURN NEW;
+      END
+      $$ LANGUAGE plpgsql
+    SQL
+    pool.exec('CREATE TRIGGER record AFTER INSERT ON orders FOR EACH ROW EXECUTE FUNCTION record_order()')
+  end
 
   def hammer(stash, count, writers, readers, seconds)
     stop = Concurrent::AtomicBoolean.new(false)

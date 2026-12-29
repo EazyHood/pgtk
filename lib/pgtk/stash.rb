@@ -136,9 +136,10 @@ class Pgtk::Stash
   # @yield [Pgtk::Stash] A stash connected to the transaction
   # @return [Object] The result of the block
   def transaction
+    state = @stash.merge(triggered: false)
     @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
-    end
+      yield(Pgtk::Stash.new(t, stash: state, loog: @loog, entrance: @entrance))
+    end.tap { committed(state) }
   end
 
   private
@@ -230,18 +231,12 @@ class Pgtk::Stash
     end
     begin
       @pool.exec(pure, params, result).tap do
+        @stash[:triggered] = true if @stash.key?(:triggered) && affected.include?(:trigger)
         now = Time.now
         @entrance.with_write_lock do
           affected.each do |t|
             @stash[:table_inflight][t] -= 1
-            old = @stash[:table_mod][t]
-            stamp = old && old > now ? old : now
-            @stash[:table_mod][t] = stamp
-            @stash[:tables][t]&.each do |q|
-              @stash[:queries][q]&.each_key do |key|
-                @stash[:queries][q][key][:stale] = stamp
-              end
-            end
+            expire(t, now)
           end
         end
       end
@@ -253,7 +248,17 @@ class Pgtk::Stash
     end
   end
 
+  def expire(table, now)
+    old = @stash[:table_mod][table]
+    stamp = old && old >= now ? old + Rational(1, 1_000_000_000) : now
+    @stash[:table_mod][table] = stamp
+    @stash[:tables][table]&.each do |query|
+      @stash[:queries][query]&.each_value { |entry| entry[:stale] = stamp }
+    end
+  end
+
   def select(pure, params, result)
+    return @pool.exec(pure, params, result) if @stash[:triggered] && READS_RE.match?(pure)
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
@@ -269,6 +274,7 @@ class Pgtk::Stash
   def cache(pure, key, params, result, ret, tables, marks)
     raise(ArgumentError, "No tables at #{pure.inspect}") if tables.empty?
     @entrance.with_write_lock do
+      tables |= [:trigger] unless @stash[:triggers].to_a.empty?
       tables.each do |t|
         @stash[:tables][t] = [] if @stash[:tables][t].nil?
         @stash[:tables][t].append(pure).uniq!
