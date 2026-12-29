@@ -58,6 +58,63 @@ class TestStashTransaction < Pgtk::Test
     end
   end
 
+  def test_reads_one_generation_during_refill
+    fake_pool(2) do |pool|
+      lock = Concurrent::ReentrantReadWriteLock.new
+      stash = Pgtk::Stash.new(pool, entrance: lock, refill: nil, retirement: nil, capping: nil, delay: 0)
+      stash.start!
+      assert_equal('0', stash.exec(COUNT).first.fetch('count'))
+      stash.transaction { |tx| tx.exec(INSERT) }
+      entry = stash.instance_variable_get(:@stash).fetch(:queries).fetch(COUNT).values.first
+      worker = nil
+      ready = Queue.new
+      entry.define_singleton_method(:dig) do |*keys|
+        super(*keys).tap do
+          next if worker || keys != [:ret]
+          worker =
+            Thread.new do
+              free = lock.try_write_lock
+              lock.release_write_lock if free
+              ready << free
+              stash.__send__(:replenish, COUNT)
+            end
+          worker.value if ready.pop
+        end
+      end
+      executor = stash.instance_variable_get(:@tpool)
+      executor.stub(:post, ->(&work) { work.call }) do
+        assert_equal('1', stash.exec(COUNT).first.fetch('count'))
+        worker.value
+      end
+      refute_includes(stash.__send__(:ranked), COUNT)
+    end
+  end
+
+  def test_bypasses_cache_after_the_commit
+    fake_pool(2) do |pool|
+      stash = Pgtk::Stash.new(pool)
+      assert_equal('0', stash.exec(COUNT).first.fetch('count'))
+      transaction = pool.method(:transaction)
+      paused =
+        lambda do |&block|
+          transaction.call(&block).tap { Fiber.yield }
+        end
+      pool.stub(:transaction, paused) do
+        writer = Fiber.new { stash.transaction { |tx| tx.exec(INSERT) } }
+        writer.resume
+        assert_predicate(writer, :alive?)
+        assert_equal('1', pool.exec(COUNT).first.fetch('count'))
+        assert_equal('1', stash.exec(COUNT).first.fetch('count'))
+        assert_raises(ArgumentError) { stash.exec('SELECT 1;') }
+      ensure
+        writer.resume if writer&.alive?
+      end
+      fresh = stash.exec(COUNT)
+      assert_equal('1', fresh.first.fetch('count'))
+      assert_same(fresh, stash.exec(COUNT))
+    end
+  end
+
   def test_keeps_a_hit_during_commit
     fake_pool(2) do |pool|
       stash = Pgtk::Stash.new(pool)

@@ -250,13 +250,11 @@ class Pgtk::Stash
 
   def select(pure, params, result)
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
-    generation = @stash[:table_mod][:transaction]
-    entry = @stash.dig(:queries, pure, key)
-    ret = entry&.dig(:ret)
-    if ret.nil? || entry[:stale] || entry[:generation] != generation
+    generation, ret, pending = @entrance.with_read_lock { Txn.lookup(@stash, pure, key) }
+    if ret.nil?
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
-      marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }.merge(transaction: generation)
+      marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }.merge(transaction: generation) unless pending
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
@@ -266,6 +264,7 @@ class Pgtk::Stash
 
   def cache(pure, key, params, result, ret, tables, marks)
     raise(ArgumentError, "No tables at #{pure.inspect}") if tables.empty?
+    return unless marks
     @entrance.with_write_lock do
       generation = marks.delete(:transaction)
       next unless generation == @stash[:table_mod][:transaction]

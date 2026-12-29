@@ -15,7 +15,26 @@ class Pgtk::Stash::Txn < Pgtk::Stash
   end
 
   def self.run(pool, stash, loog, entrance)
-    pool.transaction { |session| yield(new(session, stash:, loog:, entrance:)) }.tap { expire(stash, entrance) }
+    pending = false
+    pool.transaction do |session|
+      yield(new(session, stash:, loog:, entrance:)).tap do
+        entrance.with_write_lock do
+          stash[:committing] = stash.fetch(:committing, 0) + 1
+          pending = true
+        end
+      end
+    end.tap { expire(stash, entrance) }
+  ensure
+    entrance.with_write_lock { stash[:committing] -= 1 } if pending
+  end
+
+  def self.lookup(stash, pure, key)
+    generation = stash[:table_mod][:transaction]
+    return [generation, nil, true] if stash.fetch(:committing, 0).positive?
+    entry = stash.dig(:queries, pure, key)
+    rows = entry&.dig(:ret)
+    return [generation, nil, false] if rows.nil? || entry[:stale] || entry[:generation] != generation
+    [generation, rows, false]
   end
 
   def self.stale(entry, stash)
