@@ -33,6 +33,37 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_busy_docker_port
+    Dir.mktmpdir do |dir|
+      task = Pgtk::PgsqlTask.new(:busy_docker_port)
+      task.dir = File.join(dir, 'data')
+      task.yaml = File.join(dir, 'cfg.yml')
+      task.fresh = true
+      task.quiet = true
+      task.docker = :always
+      Dir.mkdir(task.dir)
+      marker = File.join(task.dir, 'existing')
+      File.write(marker, 'old')
+      TCPServer.open('127.0.0.2', 0) do |server|
+        task.port = server.local_address.ip_port.to_s
+        task.stub(:detect, true) do
+          task.stub(:launch, ->(*) { flunk('launch on an occupied Docker port') }) do
+            assert_includes(assert_raises(IOError) { task.__send__(:run) }.message, task.port)
+          end
+        end
+        assert_equal('old', File.read(marker))
+        refute_path_exists(task.yaml)
+        task.docker = :never
+        task.stub(:detect, true) do
+          task.stub(:launch, 'locally') { task.__send__(:run) }
+        end
+        assert_path_exists(task.yaml)
+      end
+    end
+  rescue Errno::EADDRNOTAVAIL
+    skip('127.0.0.2 is not configured on this host')
+  end
+
   def test_busy_port
     Dir.mktmpdir do |dir|
       task = Pgtk::PgsqlTask.new(:busy_port)

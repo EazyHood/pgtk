@@ -54,12 +54,13 @@ class Pgtk::PgsqlTask < Rake::TaskLib
   def run
     local = detect(:local)
     preflight(local, detect(:docker))
-    available unless @port.nil?
+    native = (local && @docker != :always) || @docker == :never
+    available(native) unless @port.nil?
     home = File.expand_path(@dir)
     FileUtils.rm_rf(home) if @fresh
     raise(ArgumentError, "Directory/file #{home} is present, use fresh=true") if File.exist?(home)
     port = acquire
-    launch(local, home, @quiet ? nil : $stdout, port).then do |place|
+    launch(native, home, @quiet ? nil : $stdout, port).then do |place|
       save(port)
       unless @quiet
         puts("PostgreSQL has been started #{place}, port #{port}")
@@ -80,11 +81,12 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
   end
 
-  def available
+  def available(native)
     return unless @port.to_s.match?(/\A[0-9]+\z/)
     number = Integer(@port.to_s, 10)
     return unless number.between?(1, 65_535)
-    %w[127.0.0.1 ::1].each do |host|
+    hosts = native ? %w[127.0.0.1 ::1] : %w[0.0.0.0 ::]
+    hosts.each do |host|
       TCPServer.new(host, number).close
     rescue Errno::EAFNOSUPPORT, Errno::EADDRNOTAVAIL, Errno::EPROTONOSUPPORT
       next
@@ -104,8 +106,8 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     port
   end
 
-  def launch(local, home, stdout, port)
-    if (local && @docker != :always) || @docker == :never
+  def launch(native, home, stdout, port)
+    if native
       "in process ##{localize(home, stdout, port)}"
     else
       "in container #{dockerize(home, stdout, port)}"
