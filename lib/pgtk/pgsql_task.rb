@@ -144,6 +144,12 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     end
   end
 
+  # Forked workers inherit at_exit hooks and may finish before the Rake process.
+  def on_owner_exit
+    owner = Process.pid
+    at_exit { yield if Process.pid == owner }
+  end
+
   def dockerize(home, stdout, port)
     FileUtils.mkdir_p(home)
     container = qbash(
@@ -161,7 +167,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     ).scan(/[a-f0-9]+\Z/).first
     yield(-> { removed?(container) }) if block_given?
     File.write(File.join(home, 'docker-container'), container)
-    at_exit do
+    on_owner_exit do
       if qbash(
         "docker ps --format '{{.ID}}' --no-trunc | grep '#{Shellwords.escape(container)}'",
         both: true, accept: nil
@@ -212,7 +218,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     reaped = false
     yield(-> { reaped = exited?(pid) }) if block_given?
     File.write(File.join(@dir, 'pid'), pid)
-    at_exit do
+    on_owner_exit do
       next if reaped
       qbash("kill -TERM #{Shellwords.escape(pid)}", stdout:)
       puts("PostgreSQL killed in PID #{pid}") unless @quiet
