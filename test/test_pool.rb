@@ -9,6 +9,7 @@ require 'qbash'
 require 'rake'
 require 'securerandom'
 require 'threads'
+require 'timeout'
 require 'tmpdir'
 require 'yaml'
 require_relative '../lib/pgtk/liquibase_task'
@@ -30,18 +31,33 @@ class TestPool < Pgtk::Test
     end
   end
 
+  def test_reaps_a_stalled_child
+    skip('fork is unavailable') unless Process.respond_to?(:fork)
+    pid = Process.fork { sleep(60) }
+    assert_raises(Timeout::Error) { reap(pid, 0) }
+    assert_raises(Errno::ECHILD) { Process.wait2(pid, Process::WNOHANG) }
+  end
+
   def test_inherited_pool
     skip('fork is unavailable') unless Process.respond_to?(:fork)
     fake_pool do |pool|
       pool.exec("SET application_name = 'parent'")
+      pool.version
       pid =
         Process.fork do
-          pool.exec("SET application_name = 'child'")
-          exit!(1)
-        rescue RuntimeError => e
-          exit!(e.message.include?('fork') ? 0 : 2)
+          [
+            [:start!],
+            [:dump],
+            [:exec, "SET application_name = 'child'"]
+          ].each_with_index do |call, index|
+            pool.public_send(*call)
+            exit!(index + 1)
+          rescue RuntimeError => e
+            exit!(4) unless e.message == 'Create a new PostgreSQL pool after fork'
+          end
+          exit!(0)
         end
-      waited, status = Process.wait2(pid)
+      waited, status = reap(pid)
       assert_equal(pid, waited)
       assert_predicate(status, :exited?)
       assert_equal('parent', pool.exec('SHOW application_name').first['application_name'])
@@ -462,6 +478,19 @@ class TestPool < Pgtk::Test
   end
 
   private
+
+  def reap(pid, timeout = 10)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    loop do
+      result = Process.wait2(pid, Process::WNOHANG)
+      return result if result
+      break if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+      sleep(0.01)
+    end
+    Process.kill('KILL', pid)
+    Process.wait(pid)
+    raise(Timeout::Error, 'The forked pool did not finish in time')
+  end
 
   def fake_pgsql(dir, id, port)
     Pgtk::PgsqlTask.new("pgsql#{id}") do |t|
