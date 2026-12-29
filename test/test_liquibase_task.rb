@@ -5,6 +5,7 @@
 
 require 'rake'
 require 'tmpdir'
+require 'uri'
 require 'yaml'
 require_relative '../lib/pgtk/liquibase_task'
 require_relative '../lib/pgtk/pgsql_task'
@@ -128,9 +129,9 @@ class TestLiquibaseTask < Pgtk::Test
     exporters = %i[pgdump dockerdump]
     config = { 'user' => 'me', 'dbname' => 'db', 'port' => 5432 }
     {
-      'caf%C3%A9' => 'café', 'Caf%C3%A9' => 'café', '%22East%2CWest%22' => '"East,West"'
-    }.each do |encoded, name|
-      config['url'] = "jdbc:postgresql://localhost/db?currentSchema=#{encoded}"
+      'café' => 'café', 'Café' => 'café', '"East,West"' => '"East,West"'
+    }.each do |schema, name|
+      config['url'] = "jdbc:postgresql://localhost/db?currentSchema=#{URI.encode_www_form_component(schema)}"
       exporters.each do |method|
         args = task.__send__(method, { 'pgsql' => config }, 'localhost', 'test')
         assert_equal(name, args.fetch(args.index('-n') + 1))
