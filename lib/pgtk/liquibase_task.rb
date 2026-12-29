@@ -51,6 +51,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     yml = config
     @master = File.expand_path(@master)
     validate(yml)
+    namespace(yml) if @schema
     migrate(yml)
     dump(yml) if @schema
   end
@@ -141,12 +142,17 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
   end
 
   # A single JDBC currentSchema selects the schema of unqualified migrations.
-  # Keep the default for search paths where the active schema is ambiguous.
+  # Only default to public when the connection omits currentSchema.
   def namespace(yml)
-    name = URI.decode_www_form(yml.dig('pgsql', 'url').partition('?').last).to_h['currentSchema']&.strip
-    return 'public' unless name
-    return name if /\A"(?:[^"]|"")+"\z/.match?(name)
-    /\A[a-z_][a-z0-9_$]*\z/i.match?(name) ? name.downcase : 'public'
+    query = yml.dig('pgsql', 'url').partition('?').last
+    names = URI.decode_www_form(query).filter_map { |key, value| value if key == 'currentSchema' }
+    return 'public' if names.empty?
+    name = names.first.strip
+    if names.one? && !name.include?("\uFFFD") && !name.include?("\0") && name != '"$user"'
+      return name if /\A"(?:[^"]|"")+"\z/.match?(name)
+      return name.tr('A-Z', 'a-z') if /\A[\p{L}_][\p{L}\p{N}_$]*\z/.match?(name)
+    end
+    raise(ArgumentError, 'A schema dump requires one supported schema name in currentSchema')
   end
 
   def pgdump(yml, host, password)

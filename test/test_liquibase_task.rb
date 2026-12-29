@@ -100,6 +100,44 @@ class TestLiquibaseTask < Pgtk::Test
     end
   end
 
+  def test_schema_list_before_migration
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'config.yml')
+      output = File.join(dir, 'schema.sql')
+      File.write(output, 'existing dump')
+      url = 'jdbc:postgresql://localhost/test?currentSchema='
+      Pgtk::LiquibaseTask.new(:schema_list) do |task|
+        task.master = File.join(__dir__, '../test-resources/master.xml')
+        task.yaml = path
+        task.schema = output
+        task.define_singleton_method(:migrate) { |_| raise(RuntimeError, 'Migration started') }
+      end
+      ['tenant%2Cpublic', 'tenant,public', '', 'one&currentSchema=two', 'bad*'].each do |value|
+        File.write(path, { 'pgsql' => { 'url' => url + value, 'user' => 'me', 'password' => 'test' } }.to_yaml)
+        Rake::Task[:schema_list].reenable
+        assert_includes(assert_raises(ArgumentError) { Rake::Task[:schema_list].invoke }.message, 'currentSchema')
+        assert_equal('existing dump', File.read(output))
+      end
+    end
+  end
+
+  def test_accented_dump_commands
+    task = Pgtk::LiquibaseTask.new(:accent)
+    task.define_singleton_method(:qbash) { |*args, **| args.join(' ').shellsplit }
+    task.define_singleton_method(:donce) { |command:, **| command.shellsplit }
+    exporters = %i[pgdump dockerdump]
+    config = { 'user' => 'me', 'dbname' => 'db', 'port' => 5432 }
+    {
+      'caf%C3%A9' => 'café', 'Caf%C3%A9' => 'café', '%22East%2CWest%22' => '"East,West"'
+    }.each do |encoded, name|
+      config['url'] = "jdbc:postgresql://localhost/db?currentSchema=#{encoded}"
+      exporters.each do |method|
+        args = task.__send__(method, { 'pgsql' => config }, 'localhost', 'test')
+        assert_equal(name, args.fetch(args.index('-n') + 1))
+      end
+    end
+  end
+
   def test_schema_dump
     Dir.mktmpdir do |dir|
       schema = File.join(dir, 'schema.sql')
