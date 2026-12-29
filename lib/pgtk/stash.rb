@@ -125,9 +125,9 @@ class Pgtk::Stash
     pure, code, tables = RowLock.analyze(sql)
     return modify(sql, params, result, tables) if tables && !tables.empty?
     write = MODS_RE.match?(code)
-    return @pool.exec(sql, params, result, &) if tables && !write
+    return @pool.exec(sql, params, result, &) if !write && (tables || (RowLock.for?(sql) && !READS_RE.match?(code)))
     if write || /(^|\s)pg_[a-z_]+\(/.match?(code)
-      modify(pure, params, result)
+      modify(pure, params, result, code.gsub(/\s+/, ' ').scan(ALTS_RE).flatten)
     else
       select(pure, params, result)
     end

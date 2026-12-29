@@ -61,6 +61,39 @@ class TestStashRowLock < Pgtk::Test
     end
   end
 
+  def test_recognizes_non_ascii_dollar_tags
+    fake_pool(2) do |pool|
+      pool.exec('INSERT INTO book (title) VALUES ($1)', ["'"])
+      stash = Pgtk::Stash.new(pool)
+      read = "SELECT id FROM book WHERE title = $£$'$£$ FOR SHARE NOWAIT -- '"
+      refute_empty(stash.exec(read))
+      pool.transaction do |owner|
+        owner.exec('SELECT id FROM book FOR UPDATE')
+        assert_raises(PG::LockNotAvailable) { stash.exec(read) }
+      end
+    end
+  end
+
+  def test_expires_rows_after_a_multiline_insert
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      count = 'SELECT count(*) FROM book'
+      assert_equal('0', stash.exec(count).first.fetch('count'))
+      stash.exec("INSERT\nINTO book (title) VALUES ('for sale')")
+      assert_equal('1', stash.exec(count).first.fetch('count'))
+    end
+  end
+
+  def test_executes_a_tableless_lock_literal
+    fake_pool do |pool|
+      seen = []
+      stash = Pgtk::Stash.new(Pgtk::Spy.new(pool) { |sql, _| seen << sql })
+      read = "SELECT 'FOR UPDATE text' AS value"
+      2.times { assert_equal('FOR UPDATE text', stash.exec(read).first.fetch('value')) }
+      assert_equal([read, read], seen)
+    end
+  end
+
   def test_honors_nowait_and_skip_locked
     fake_pool(2) do |pool|
       id = pool.exec("INSERT INTO book (title) VALUES ('row') RETURNING id").first.fetch('id')

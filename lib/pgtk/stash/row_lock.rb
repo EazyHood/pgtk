@@ -13,7 +13,7 @@ module Pgtk::Stash::RowLock
   CLAUSE = /#{FOR}\s+(?:update|no\s+key\s+update|share|key\s+share)(?![[:alnum:]_$])/i
   QUOTED = /
     (?<![[:alnum:]_$])[eE]'(?:''|\\.|[^'\\])*' | '(?:''|[^'])*' | "(?:""|[^"])*" |
-    (?<![[:alnum:]_$])(?<tag>\$(?:[[:alpha:]_][[:alnum:]_]*)?\$).*?\k<tag>
+    (?<![A-Za-z0-9_$\P{ASCII}])(?<tag>\$(?:[A-Za-z_\P{ASCII}][A-Za-z0-9_\P{ASCII}]*)?\$).*?\k<tag>
   /mx
   BLOCK = %r{(?<block>/\*(?:[^*/]++|/(?!\*)|\*(?!/)|\g<block>)*\*/)}
   GAP = /(?:\s+|--[^\r\n]*|#{BLOCK})+/
@@ -26,7 +26,7 @@ module Pgtk::Stash::RowLock
   # Keep the executable text aligned with the SQL so writes retain their
   # original quoted relation names, including in data-modifying CTEs.
   def self.analyze(sql)
-    unless FOR.match?(sql)
+    unless for?(sql)
       pure = sql.gsub(/\s+/, ' ').strip
       return [pure, pure, nil]
     end
@@ -37,6 +37,10 @@ module Pgtk::Stash::RowLock
     code = pure.gsub(TOKENS) { |part| gap?(part) ? part : '?' * part.size }
     tables = targets(code, pure) if code.gsub!(CLAUSE) { |clause| ' ' * clause.size }
     [pure, code, tables]
+  end
+
+  def self.for?(sql)
+    FOR.match?(sql)
   end
 
   def self.targets(code, sql)
