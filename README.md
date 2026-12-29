@@ -37,6 +37,11 @@ Then, add this to your [Gemfile](https://bundler.io/gemfile.html):
 gem 'pgtk'
 ```
 
+The task accepts database and user names of 1 to 63 bytes, following
+[PostgreSQL's default identifier limit][identifier-limit].
+It checks both names before replacing an existing data directory.
+A multibyte character can take more than one byte.
+
 Then, add this to your
 [Rakefile](https://github.com/ruby/rake/blob/master/doc/rakefile.rdoc):
 
@@ -371,5 +376,6 @@ To run a single test, do this:
 bundle exec ruby test/test_pool.rb -n test_basic
 ```
 
+[identifier-limit]: https://www.postgresql.org/docs/current/runtime-config-preset.html#GUC-MAX-IDENTIFIER-LENGTH
 [plugin-1]: https://mvnrepository.com/artifact/org.postgresql/postgresql
 [plugin-2]: https://mvnrepository.com/artifact/org.liquibase/liquibase-maven-plugin

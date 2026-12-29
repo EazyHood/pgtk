@@ -76,6 +76,13 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     end
     raise(ArgumentError, "Option 'dir' is mandatory") unless @dir
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
+    identifier(:dbname, @dbname)
+    identifier(:user, @user)
+  end
+
+  def identifier(option, value)
+    return if value.is_a?(String) && value.bytesize.between?(1, 63)
+    raise(ArgumentError, "Option '#{option}' must be a PostgreSQL name of 1 to 63 bytes")
   end
 
   def acquire

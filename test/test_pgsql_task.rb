@@ -32,6 +32,30 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_checks_identifier_lengths
+    Dir.mktmpdir do |dir|
+      task = Pgtk::PgsqlTask.new(:bounded_names)
+      task.dir = File.join(dir, 'pgsql')
+      task.yaml = File.join(dir, 'config.yml')
+      task.fresh = true
+      Dir.mkdir(task.dir)
+      task.stub(:detect, true) do
+        task.stub(:acquire, -> { flunk('the names must be checked before allocating a port') }) do
+          names = ['', 'a' * 64, 'é' * 32]
+          %i[dbname user].each do |option|
+            names.each do |name|
+              task.public_send("#{option}=", name)
+              assert_includes(assert_raises(ArgumentError) { task.__send__(:run) }.message, option.to_s)
+              assert_path_exists(task.dir)
+            end
+            task.public_send("#{option}=", "#{'é' * 31}x")
+          end
+          task.__send__(:preflight, true, true)
+        end
+      end
+    end
+  end
+
   def test_docker_waits_for_database_connection
     task = Pgtk::PgsqlTask.new(:docker_readiness)
     connection = Minitest::Mock.new
