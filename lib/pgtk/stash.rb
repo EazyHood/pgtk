@@ -121,7 +121,7 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+    pure = unprefixed(query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
@@ -134,11 +134,10 @@ class Pgtk::Stash
   # @yield [Pgtk::Stash] A stash connected to the transaction
   # @return [Object] The result of the block
   def transaction
-    state = @stash.dup
-    original = state[:inheritance]
+    state = @stash.merge(shared: @stash, original: @stash[:inheritance])
     @pool.transaction do |t|
       yield(Pgtk::Stash.new(t, stash: state, loog: @loog, entrance: @entrance))
-    end.tap { inheritance! unless original.equal?(state[:inheritance]) }
+    end.tap { inheritance! unless state[:original].equal?(state[:inheritance]) }
   end
 
   private
@@ -254,6 +253,9 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
+    if @stash[:shared] && !@stash[:original].equal?(@stash[:inheritance]) && READS_RE.match?(pure)
+      return @pool.exec(pure, params, result)
+    end
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)

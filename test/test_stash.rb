@@ -616,6 +616,90 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_uses_new_partition_links_in_older_blocks
+    fake_pool(2) do |pool|
+      pool.exec('CREATE TABLE archive (id integer) PARTITION BY RANGE (id)')
+      pool.exec('CREATE TABLE recent (id integer)')
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      query = 'SELECT id FROM archive'
+      stash.transaction do |first|
+        stash.transaction do |second|
+          second.exec('ALTER TABLE archive ATTACH PARTITION recent FOR VALUES FROM (0) TO (10)')
+        end
+        assert_empty(stash.exec(query))
+        first.exec('INSERT INTO recent VALUES (7)')
+      end
+      assert_equal([{ 'id' => '7' }], stash.exec(query))
+    end
+  end
+
+  def test_keeps_partition_reads_local_after_detach
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE archive (id integer) PARTITION BY RANGE (id)')
+      pool.exec('CREATE TABLE recent PARTITION OF archive FOR VALUES FROM (0) TO (10)')
+      pool.exec('INSERT INTO recent VALUES (3)')
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      query = 'SELECT id FROM archive'
+      assert_raises(RuntimeError) do
+        stash.transaction do |txn|
+          txn.exec('ALTER TABLE archive DETACH PARTITION recent')
+          assert_raises(ArgumentError) { txn.exec('SELECT 1;') }
+          assert_raises(ArgumentError) { txn.exec('SELECT * FROM generate_series(1, 5);') }
+          assert_empty(txn.exec(query))
+          raise(RuntimeError, 'rollback')
+        end
+      end
+      assert_equal([{ 'id' => '3' }], stash.exec(query))
+    end
+  end
+
+  def test_discards_superseded_partition_catalog_reads
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE archive (id integer) PARTITION BY RANGE (id)')
+      pool.exec('CREATE TABLE recent (id integer)')
+      pool.exec('CREATE TABLE older (id integer)')
+      armed = false
+      stash = nil
+      stash = Pgtk::Stash.new(
+        HookedPool.new(
+          pool,
+          lambda do |sql|
+            next unless armed && sql.include?('pg_catalog.pg_inherits')
+            armed = false
+            stash.exec('ALTER TABLE archive ATTACH PARTITION older FOR VALUES FROM (10) TO (20)')
+          end
+        ),
+        refill: nil, capping: nil, retirement: nil
+      )
+      stash.start!
+      armed = true
+      stash.exec('ALTER TABLE archive ATTACH PARTITION recent FOR VALUES FROM (0) TO (10)')
+      refute(armed)
+      query = 'SELECT id FROM archive'
+      assert_empty(stash.exec(query))
+      stash.exec('INSERT INTO older VALUES (12)')
+      assert_equal([{ 'id' => '12' }], stash.exec(query))
+    end
+  end
+
+  def test_detects_a_commented_partition_attach
+    ['/* migration */ ', "-- migration\n/* step */ ", '/* migration /* nested */ end */ '].each do |prefix|
+      fake_pool do |pool|
+        pool.exec('CREATE TABLE archive (id integer) PARTITION BY RANGE (id)')
+        pool.exec('CREATE TABLE recent (id integer)')
+        stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+        stash.start!
+        stash.exec("#{prefix}ALTER TABLE archive ATTACH PARTITION recent FOR VALUES FROM (0) TO (10)")
+        query = 'SELECT id FROM archive'
+        assert_empty(stash.exec(query))
+        stash.exec('INSERT INTO recent VALUES (8)')
+        assert_equal([{ 'id' => '8' }], stash.exec(query))
+      end
+    end
+  end
+
   def test_keeps_partition_links_after_rollback
     fake_pool do |pool|
       pool.exec('CREATE TABLE archive (id integer) PARTITION BY RANGE (id)')
