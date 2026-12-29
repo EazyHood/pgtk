@@ -72,7 +72,7 @@ class Pgtk::Stash
     retire: 15 * 60,
     retirement: 60
   )
-    raise(ArgumentError, 'threads must be a positive integer') unless threads.is_a?(Integer) && threads.positive?
+    raise(ArgumentError, 'threads out of range') unless threads.is_a?(Integer) && threads.between?(1, 2_147_483_647)
     raise(ArgumentError, 'maxqueue must be a nonnegative integer') unless maxqueue.is_a?(Integer) && maxqueue >= 0
     unless delay.is_a?(Numeric) && delay.real? && delay.finite? && delay >= 0
       raise(ArgumentError, 'delay must be a finite nonnegative number')

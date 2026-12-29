@@ -45,7 +45,7 @@ end
 class TestStash < Pgtk::Test
   def test_refill_options
     invalid = {
-      threads: [0, -1, 1.5],
+      threads: [0, -1, 1.5, 2_147_483_648],
       maxqueue: [-1, '3', nil, 1.5],
       delay: [-1, '2', nil, Float::INFINITY, Float::NAN]
     }
@@ -57,6 +57,7 @@ class TestStash < Pgtk::Test
         )
       end
     end
+    assert_instance_of(Pgtk::Stash, Pgtk::Stash.new(Object.new, threads: 2_147_483_647))
     assert_instance_of(Pgtk::Stash, Pgtk::Stash.new(Object.new, threads: 1, maxqueue: 0, delay: 0.25))
   end
 
