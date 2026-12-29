@@ -27,7 +27,8 @@ module Pgtk::Stash::Merges
       name = parts[i]
       next :all unless name && /\A(?:#{IDENT})\z/o.match?(name)
       next :all if name.casecmp?('u') && parts[i + 1] == '&'
-      name.start_with?('"') ? name[1...-1].gsub('""', '"') : name.downcase
+      key = name.start_with?('"') ? name[1...-1].gsub('""', '"') : name.downcase
+      key.bytesize > 63 ? :all : key
     end
   end
 

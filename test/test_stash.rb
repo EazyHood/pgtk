@@ -86,17 +86,20 @@ class TestStash < Pgtk::Test
       )
       assert_equal('batch', cache.exec(read).first.fetch('label'))
       assert_empty(cache.exec(source))
+      cache = warmed(pool, read, 'batch')
       cache.exec(
         "-- an application trace\nWITH incoming(id) AS (VALUES (1)) " \
         'MERGE /* target /* nested */ comment */ INTO merge_target t USING incoming i ON t.id = i.id ' \
         "WHEN MATCHED THEN UPDATE SET label = 'two  words'"
       )
       assert_equal('two  words', cache.exec(read).first.fetch('label'))
+      cache = warmed(pool, read, 'two  words')
       cache.exec(
         'MERGE INTO ONLY (public.merge_target) AS t USING (VALUES (1)) AS s(id) ON t.id = s.id ' \
         "WHEN MATCHED THEN UPDATE SET label = 'parenthesized'"
       )
       assert_equal('parenthesized', cache.exec(read).first.fetch('label'))
+      cache = warmed(pool, read, 'parenthesized')
       cache.exec(
         'MERGE INTO U&"merge\005ftarget" t USING (VALUES (1)) s(id) ON t.id = s.id ' \
         "WHEN MATCHED THEN UPDATE SET label = 'unicode'"
@@ -104,6 +107,46 @@ class TestStash < Pgtk::Test
       assert_equal('unicode', cache.exec(read).first.fetch('label'))
       quoted = "SELECT 'MERGE INTO merge_source', $note$MERGE INTO merge_target$note$ FROM merge_target"
       assert_same(cache.exec(quoted), cache.exec(quoted))
+    end
+  end
+
+  def warmed(pool, read, expected)
+    cache = Pgtk::Stash.new(pool)
+    entry = cache.exec(read)
+    assert_equal(expected, entry.first.fetch('label'))
+    assert_same(entry, cache.exec(read))
+    cache
+  end
+
+  def test_updates_a_table_before_a_merge
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('old')")
+      pool.exec('CREATE TABLE shelf (id integer)')
+      cache = Pgtk::Stash.new(pool)
+      read = 'SELECT title FROM book'
+      assert_equal('old', cache.exec(read).first.fetch('title'))
+      assert_same(cache.exec(read), cache.exec(read))
+      cache.exec(
+        "UPDATE  book SET title = 'two  words'; " \
+        'MERGE INTO shelf t USING (VALUES (1)) s(id) ON t.id = s.id WHEN NOT MATCHED THEN INSERT VALUES (s.id)'
+      )
+      assert_equal('two  words', cache.exec(read).first.fetch('title'))
+    end
+  end
+
+  def test_merges_into_a_truncated_identifier
+    fake_pool do |pool|
+      name = 'a' * 63
+      pool.exec("CREATE TABLE #{name} (id integer)")
+      cache = Pgtk::Stash.new(pool)
+      read = "SELECT count(*) FROM #{name}"
+      assert_equal('0', cache.exec(read).first.fetch('count'))
+      assert_same(cache.exec(read), cache.exec(read))
+      cache.exec(
+        "MERGE INTO #{name}b t USING (VALUES (1)) s(id) ON t.id = s.id " \
+        'WHEN NOT MATCHED THEN INSERT VALUES (s.id)'
+      )
+      assert_equal('1', cache.exec(read).first.fetch('count'))
     end
   end
 

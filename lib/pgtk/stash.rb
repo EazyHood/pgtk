@@ -223,7 +223,7 @@ class Pgtk::Stash
   end
 
   def modify(pure, params, result, tables = [])
-    tables = related(tables + pure.scan(ALTS_RE).flatten)
+    tables = related(tables + pure.gsub(/\s+/, ' ').scan(ALTS_RE).flatten)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
