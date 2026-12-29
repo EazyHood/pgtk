@@ -88,23 +88,57 @@ class TestStash < Pgtk::Test
 
   def test_search_path
     fake_pool do |pool|
-      pool.exec('CREATE SCHEMA archive')
-      pool.exec('CREATE TABLE archive.book (title TEXT)')
-      pool.exec("INSERT INTO archive.book VALUES ('old')")
-      pool.exec("INSERT INTO book (title) VALUES ('new')")
-      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
-      stash.start!
+      archive(pool)
+      [
+        'SET search_path TO archive, public',
+        'SET "search_path" TO archive',
+        '/* app */ SET search_path TO archive',
+        "set schema 'archive'",
+        "-- app\nSET /* label */ SESSION search_path TO archive"
+      ].each { |command| switch(pool, command, 'new', 'old') }
+      ['RESET search_path', 'RESET ALL', 'DISCARD ALL'].each { |command| switch(pool, command, 'old', 'new') }
+    end
+  end
+
+  def test_search_path_during_the_first_read
+    fake_pool do |pool|
+      archive(pool)
       query = 'SELECT title FROM book'
-      assert_equal('new', stash.exec(query).first['title'])
-      stash.exec('SET search_path TO archive, public')
-      assert_equal('old', pool.exec(query).first['title'])
-      assert_equal('old', stash.exec(query).first['title'])
-      stash.exec('RESET search_path')
-      assert_equal('new', stash.exec(query).first['title'])
-      stash.exec("set schema 'archive'")
-      assert_equal('old', stash.exec(query).first['title'])
-      stash.exec('RESET ALL')
-      assert_equal('new', stash.exec(query).first['title'])
+      stash = nil
+      armed = true
+      stash = Pgtk::Stash.new(
+        HookedPool.new(
+          pool,
+          lambda do |sql|
+            next unless sql == query && armed
+            armed = false
+            stash.exec('SET search_path TO archive')
+          end
+        ),
+        refill: nil, capping: nil, retirement: nil
+      )
+      stash.start!
+      assert_equal('new', stash.exec(query).first.fetch('title'))
+      assert_equal('old', stash.exec(query).first.fetch('title'))
+    end
+  end
+
+  def test_local_search_path
+    fake_pool do |pool|
+      archive(pool)
+      [false, true].each do |rollback|
+        stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+        stash.start!
+        query = 'SELECT title FROM book'
+        stash.transaction do |txn|
+          txn.exec('SET LOCAL search_path TO archive')
+          assert_equal('old', txn.exec(query).first.fetch('title'))
+          assert_raises(ArgumentError) { txn.exec('SELECT 1;') }
+          txn.exec('ROLLBACK') if rollback
+        end
+        assert_equal('new', pool.exec(query).first.fetch('title'))
+        assert_equal('new', stash.exec(query).first.fetch('title'))
+      end
     end
   end
 
@@ -657,6 +691,26 @@ class TestStash < Pgtk::Test
   end
 
   private
+
+  def archive(pool)
+    pool.exec('CREATE SCHEMA archive')
+    pool.exec('CREATE TABLE archive.book (title TEXT)')
+    pool.exec("INSERT INTO archive.book VALUES ('old')")
+    pool.exec("INSERT INTO book (title) VALUES ('new')")
+  end
+
+  def switch(pool, command, before, after)
+    pool.exec(before == 'new' ? 'RESET search_path' : 'SET search_path TO archive')
+    stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+    stash.start!
+    query = 'SELECT title FROM book'
+    cached = stash.exec(query)
+    assert_equal(before, cached.first.fetch('title'))
+    assert_same(cached, stash.exec(query))
+    stash.exec(command)
+    assert_equal(after, pool.exec(query).first.fetch('title'))
+    assert_equal(after, stash.exec(query).first.fetch('title'), command)
+  end
 
   def hammer(stash, count, writers, readers, seconds)
     stop = Concurrent::AtomicBoolean.new(false)

@@ -9,6 +9,7 @@ require 'loog'
 require 'tago'
 require_relative '../pgtk'
 require_relative 'stash_inheritance'
+require_relative 'stash_path'
 
 # Database query cache implementation.
 #
@@ -121,8 +122,9 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
-    return modify(pure, params, result, reset: true) if relocation?(pure)
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    return modify(sql, params, result, reset: true) if relocation?(sql)
+    pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
@@ -136,7 +138,7 @@ class Pgtk::Stash
   # @return [Object] The result of the block
   def transaction
     @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
+      yield(Pgtk::Stash.new(t, stash: @stash.merge(relocated: false), loog: @loog, entrance: @entrance))
     end
   end
 
@@ -220,33 +222,17 @@ class Pgtk::Stash
     items
   end
 
-  def relocation?(sql)
-    /\A(?:SET (?:SESSION |LOCAL )?(?:search_path|SCHEMA)|RESET (?:search_path|ALL)|DISCARD ALL)\b/i.match?(sql)
-  end
-
   def modify(pure, params, result, reset: false)
     tables = related(pure.scan(ALTS_RE).flatten)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
-      affected |= @stash[:tables].keys if reset
+      affected |= @stash[:tables].keys + [:path] if reset
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
     begin
       @pool.exec(pure, params, result).tap do
-        now = Time.now
-        @entrance.with_write_lock do
-          affected.each do |t|
-            @stash[:table_inflight][t] -= 1
-            old = @stash[:table_mod][t]
-            stamp = old && old > now ? old : now
-            @stash[:table_mod][t] = stamp
-            @stash[:tables][t]&.each do |q|
-              @stash[:queries][q]&.each_key do |key|
-                @stash[:queries][q][key][:stale] = stamp
-              end
-            end
-          end
-        end
+        @stash[:relocated] = true if reset && @stash.key?(:relocated)
+        expire(affected)
       end
     rescue StandardError
       @entrance.with_write_lock do
@@ -257,12 +243,13 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
+    return @pool.exec(pure, params, result) if @stash[:relocated] && READS_RE.match?(pure)
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
-      marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+      marks = (tables + [:path]).to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
@@ -273,6 +260,7 @@ class Pgtk::Stash
   def cache(pure, key, params, result, ret, tables, marks)
     raise(ArgumentError, "No tables at #{pure.inspect}") if tables.empty?
     @entrance.with_write_lock do
+      return if @stash[:table_mod][:path] != marks[:path] || @stash[:table_inflight].fetch(:path, 0).positive?
       tables.each do |t|
         @stash[:tables][t] = [] if @stash[:tables][t].nil?
         @stash[:tables][t].append(pure).uniq!
@@ -396,6 +384,7 @@ class Pgtk::Stash
   def replenish(query)
     tables = query.scan(READS_RE).flatten
     tables.uniq!
+    tables << :path
     pinned = nil
     snapshot =
       @entrance.with_read_lock do
