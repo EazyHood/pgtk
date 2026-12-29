@@ -18,14 +18,15 @@ class Pgtk::Stash
   def masked(sql)
     sql.gsub(PATH_TOKEN) do |token|
       next ' ' if token.start_with?('--', '/*')
-      token.casecmp?('"search_path"') ? 'search_path' : '?'
+      token.casecmp?('"search_path"') ? ' search_path ' : '?'
     end
   end
 
   def relocation?(sql)
-    return false unless /search_path|schema|reset|discard/i.match?(sql)
-    /(?:\A|;)\s*(?:set\s+(?:(?:session|local)\s+)?(?:search_path|schema)|reset\s+(?:search_path|all)|discard\s+all)\b/i
-      .match?(masked(sql))
+    return false unless /search_path|schema|reset|discard|u&"/i.match?(sql)
+    setting = /(?:search_path\b|u&)/i
+    /(?:\A|;)\s*(?:set\s+(?:(?:session|local)\s+)?(?:#{setting}|schema\b)|
+      reset\s+(?:#{setting}|all\b)|discard\s+all\b)/iox.match?(masked(sql))
   end
 
   def expire(affected)

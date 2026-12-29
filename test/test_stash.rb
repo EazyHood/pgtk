@@ -92,11 +92,16 @@ class TestStash < Pgtk::Test
       [
         'SET search_path TO archive, public',
         'SET "search_path" TO archive',
+        'SET SESSION"search_path" TO archive',
+        'SET U&"search_path" TO archive',
+        'SET U&"sear\0063h_path" TO archive',
         '/* app */ SET search_path TO archive',
         "set schema 'archive'",
         "-- app\nSET /* label */ SESSION search_path TO archive"
       ].each { |command| switch(pool, command, 'new', 'old') }
-      ['RESET search_path', 'RESET ALL', 'DISCARD ALL'].each { |command| switch(pool, command, 'old', 'new') }
+      ['RESET search_path', 'RESET"search_path"', 'RESET ALL', 'DISCARD ALL'].each do |command|
+        switch(pool, command, 'old', 'new')
+      end
     end
   end
 
