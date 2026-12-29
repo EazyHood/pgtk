@@ -22,6 +22,20 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestPool < Pgtk::Test
+  def test_commits_when_the_result_has_a_tap_field
+    fake_pool do |pool|
+      result = nil
+      returned =
+        pool.transaction do |txn|
+          record = txn.exec("INSERT INTO book (title) VALUES ('amber') RETURNING title AS tap").first
+          result = Struct.new(*record.keys.map(&:to_sym)).new(*record.values)
+        end
+      assert_equal([{ 'title' => 'amber' }], pool.exec('SELECT title FROM book'))
+      assert_same(result, returned)
+      assert_equal('amber', returned.tap)
+    end
+  end
+
   def test_reads_version
     fake_pool do |pool|
       ver = pool.version
