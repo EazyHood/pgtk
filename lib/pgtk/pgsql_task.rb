@@ -22,7 +22,7 @@ require_relative '../pgtk'
 # Copyright:: Copyright (c) 2019-2026 Yegor Bugayenko
 # License:: MIT
 class Pgtk::PgsqlTask < Rake::TaskLib
-  attr_accessor :name, :dir, :fresh, :user, :password, :dbname, :yaml, :quiet, :port, :config, :docker
+  attr_accessor :name, :dir, :fresh, :user, :password, :dbname, :yaml, :quiet, :port, :config, :docker, :timeout
 
   # Initialize a new PostgreSQL server task.
   #
@@ -39,6 +39,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     @password = 'test'
     @dbname = 'test'
     @port = nil
+    @timeout = 10
     desc('Start a local PostgreSQL server') unless ::Rake.application.last_description
     task(name, *args) do |_, task_args|
       RakeFileUtils.verbose(true) do
@@ -73,6 +74,9 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     end
     if @docker == :never && !local
       raise(ArgumentError, 'Local PostgreSQL is required when Docker is disabled')
+    end
+    unless @timeout.is_a?(Integer) && @timeout.positive?
+      raise(ArgumentError, 'The startup timeout must be a positive number of whole seconds')
     end
     raise(ArgumentError, "Option 'dir' is mandatory") unless @dir
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
@@ -154,7 +158,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       end
     end
     begin
-      WaitUtil.wait_for_condition('PG in Docker', timeout_sec: 10, delay_sec: 0.1) do
+      WaitUtil.wait_for_condition('PG in Docker', timeout_sec: @timeout, delay_sec: 0.1) do
         PG.connect(
           host: 'localhost', port:, user: @user, password: @password, dbname: @dbname, connect_timeout: 1
         ).close
@@ -198,7 +202,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       puts("PostgreSQL killed in PID #{pid}") unless @quiet
     end
     begin
-      WaitUtil.wait_for_condition('PG in local', timeout_sec: 10, delay_sec: 0.1) do
+      WaitUtil.wait_for_condition('PG in local', timeout_sec: @timeout, delay_sec: 0.1) do
         PG.connect(
           host: 'localhost', port:, user: @user, password: @password, dbname: 'postgres', connect_timeout: 1
         ).close

@@ -62,6 +62,12 @@ Pgtk::PgsqlTask.new :pgsql do |t|
 end
 ```
 
+The default PostgreSQL readiness timeout is 10 seconds.
+On a slow disk, set `t.timeout = 240` inside the `PgsqlTask` block
+to allow four minutes for startup. Use a positive whole number of seconds.
+This applies to both local and Docker servers.
+The task still passes `connect_timeout: 1` to each connection attempt.
+
 And this too
 ([org.postgresql:postgresql][plugin-1]
 and [org.liquibase:liquibase-maven-plugin][plugin-2]
