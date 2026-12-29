@@ -57,10 +57,40 @@ module Pgtk::Stash::Refresh
   end
   private_class_method :identifier
 
-  def self.commits?(sql)
-    return false unless /\b(?:commit|end)\b/i.match?(sql)
-    sql.gsub(TOKEN) { |t| t.start_with?('--', '/*') ? ' ' : '?' }.split(';').any? do |statement|
-      /\A\s*(?:commit|end)\b/i.match?(statement)
+  def self.executable(sql)
+    sql.gsub(TOKEN) { |t| t.start_with?('--', '/*') ? ' ' : '?' }.gsub(/\s+/, ' ')
+  end
+
+  def self.boundary(sql)
+    return unless /\b(?:commit|end|abort|rollback)\b/i.match?(sql)
+    executable(sql).split(';').each do |statement|
+      case statement.strip
+      when /\A(?:commit|end)(?: (?:work|transaction))?(?: and (?:no )?chain)?\z/i
+        return :commit
+      when /\A(?:rollback|abort)(?: (?:work|transaction))?(?: and (?:no )?chain)?\z/i
+        return :rollback
+      end
     end
+    false
+  end
+
+  def self.statements(sql)
+    start = 0
+    sql.scan(/#{TOKEN}|;/o) do
+      part = Regexp.last_match
+      next unless part[0] == ';'
+      yield(sql[start...part.begin(0)])
+      start = part.end(0)
+    end
+    yield(sql[start..])
+  end
+
+  def self.commits?(sql)
+    statements(sql) { |statement| return true if boundary(statement) == :commit }
+    false
+  end
+
+  def self.chained?(sql)
+    /\band chain *(?:;|\z)/i.match?(executable(sql))
   end
 end

@@ -127,6 +127,104 @@ class TestStashRefresh < Pgtk::Test
     end
   end
 
+  def test_matches_other_writes_in_the_batch
+    fake_pool do |pool|
+      prepare(pool)
+      stash = Pgtk::Stash.new(pool)
+      read = 'SELECT title FROM book'
+      assert_equal('first', stash.exec(read).first.fetch('title'))
+      assert_equal('1', stash.exec(READ).first.fetch('n'))
+      stash.exec("UPDATE  book SET title = 'new  title'; REFRESH MATERIALIZED VIEW report")
+      assert_equal('new  title', stash.exec(read).first.fetch('title'))
+    end
+  end
+
+  def test_refreshes_after_a_rollback_in_a_batch
+    [
+      'ROLLBACK; REFRESH MATERIALIZED VIEW report',
+      'ROLLBACK; BEGIN; REFRESH MATERIALIZED VIEW report; COMMIT'
+    ].each do |batch|
+      fake_pool do |pool|
+        prepare(pool)
+        stash = Pgtk::Stash.new(pool)
+        assert_equal('1', stash.exec(READ).first.fetch('n'))
+        pool.exec("INSERT INTO book (title) VALUES ('second')")
+        stash.transaction { |txn| txn.exec(batch) }
+        assert_equal('2', pool.exec(READ).first.fetch('n'))
+        assert_equal('2', stash.exec(READ).first.fetch('n'))
+      end
+    end
+  end
+
+  def test_preserves_a_later_commit_on_error
+    %w[COMMIT ROLLBACK].each do |action|
+      fake_pool do |pool|
+        prepare(pool)
+        stash = Pgtk::Stash.new(pool)
+        cached = stash.exec(READ)
+        assert_equal('1', cached.first.fetch('n'))
+        pool.exec("INSERT INTO book (title) VALUES ('second')")
+        assert_raises(PG::DivisionByZero) do
+          stash.transaction do |txn|
+            txn.exec("ROLLBACK; BEGIN; REFRESH MATERIALIZED VIEW report; #{action}; SELECT 1 / 0")
+          end
+        end
+        assert_equal(action == 'COMMIT' ? '2' : '1', pool.exec(READ).first.fetch('n'))
+        assert_equal(pool.exec(READ), stash.exec(READ))
+        assert_same(cached, stash.exec(READ)) if action == 'ROLLBACK'
+      end
+    end
+  end
+
+  def test_rolls_back_a_refresh_in_a_batch
+    fake_pool do |pool|
+      prepare(pool)
+      stash = Pgtk::Stash.new(pool)
+      cached = stash.exec(READ)
+      assert_equal('1', cached.first.fetch('n'))
+      pool.exec("INSERT INTO book (title) VALUES ('second')")
+      stash.transaction { |txn| txn.exec('REFRESH MATERIALIZED VIEW report; ROLLBACK') }
+      assert_same(cached, stash.exec(READ))
+    end
+  end
+
+  def test_expires_refreshes_after_a_commit
+    fake_pool do |pool|
+      prepare(pool)
+      pool.exec('CREATE MATERIALIZED VIEW ledger.summary AS SELECT count(*) AS n FROM book')
+      stash = Pgtk::Stash.new(pool)
+      read = 'SELECT n FROM summary'
+      assert_equal('1', stash.exec(read).first.fetch('n'))
+      assert_equal('1', stash.exec(READ).first.fetch('n'))
+      pool.exec("INSERT INTO book (title) VALUES ('second')")
+      assert_raises(RuntimeError) do
+        stash.transaction do |txn|
+          txn.exec('REFRESH MATERIALIZED VIEW report')
+          txn.exec('COMMIT')
+          txn.exec('REFRESH MATERIALIZED VIEW summary')
+          raise(RuntimeError, 'already committed')
+        end
+      end
+      assert_equal('2', stash.exec(READ).first.fetch('n'))
+      assert_equal('2', stash.exec(read).first.fetch('n'))
+    end
+  end
+
+  def test_retains_hits_after_a_rollback
+    fake_pool do |pool|
+      prepare(pool)
+      stash = Pgtk::Stash.new(pool)
+      expected = stash.exec(READ)
+      assert_equal('1', expected.first.fetch('n'))
+      pool.exec("INSERT INTO book (title) VALUES ('second')")
+      stash.transaction do |txn|
+        txn.exec('REFRESH MATERIALIZED VIEW report')
+        txn.exec('ROLLBACK')
+      end
+      assert_same(expected, stash.exec(READ))
+    end
+  end
+
   def test_exposes_the_refresh_to_its_own_transaction
     fake_pool do |pool|
       prepare(pool)

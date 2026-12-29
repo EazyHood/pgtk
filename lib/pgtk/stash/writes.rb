@@ -42,10 +42,33 @@ class Pgtk::Stash
 
   def record(tables, views, sql)
     if @refreshed && views
-      @refreshed.concat(tables).uniq!
-      return unless Refresh.commits?(sql)
+      if Refresh.boundary(sql)
+        finish(sql)
+      else
+        @refreshed.concat(tables).uniq!
+      end
+      return
     end
     invalidate(tables)
+  end
+
+  def finish(sql)
+    active = true
+    Refresh.statements(sql) do |statement|
+      boundary = Refresh.boundary(statement)
+      if boundary
+        invalidate(@refreshed) if boundary == :commit
+        @refreshed.clear
+        active = Refresh.chained?(statement)
+      elsif /\A\s*(?:begin|start transaction)\b/i.match?(Refresh.executable(statement))
+        active = true
+      else
+        tables = related(Refresh.targets(statement) + Refresh.executable(statement).scan(ALTS_RE).flatten)
+        targets = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
+        active ? @refreshed.concat(targets).uniq! : invalidate(targets)
+      end
+    end
+    @refreshed = nil unless active
   end
 
   def invalidate(tables)

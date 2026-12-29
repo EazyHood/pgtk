@@ -123,8 +123,11 @@ class Pgtk::Stash
   def exec(query, params = [], result = 0, &)
     sql = query.is_a?(Array) ? query.join(' ') : query
     views = Refresh.targets(sql)
-    views += @refreshed if @refreshed && !@refreshed.empty? && Refresh.commits?(sql)
-    return modify(sql, params, result, views + sql.scan(ALTS_RE).flatten, &) unless views.empty?
+    boundary = Refresh.boundary(sql) if @refreshed
+    if boundary || !views.empty?
+      views += @refreshed if boundary
+      return modify(sql, params, result, views + Refresh.executable(sql).scan(ALTS_RE).flatten, &)
+    end
     pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
