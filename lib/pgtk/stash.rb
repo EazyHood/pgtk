@@ -31,16 +31,9 @@ require_relative 'stash_inheritance'
 # License:: MIT
 class Pgtk::Stash
   MODS = %w[INSERT DELETE UPDATE LOCK VACUUM TRANSACTION COMMIT ROLLBACK REINDEX TRUNCATE CREATE ALTER DROP SET].freeze
-  MODS_RE = Regexp.new("(^|\\s)(#{MODS.join('|')})(\\s|$)")
+  MODS_RE = Regexp.new("(^|\\s)(#{MODS.join('|')})(\\s|$)", Regexp::IGNORECASE)
 
-  IDENT = '[a-z_][a-z0-9_]*'
-
-  ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
-  ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
-
-  READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
-
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE
+  private_constant :MODS, :MODS_RE
 
   # Initialize a new Stash with query caching.
   #
@@ -124,7 +117,7 @@ class Pgtk::Stash
     sql = query.is_a?(Array) ? query.join(' ') : query
     tables = DropTables.names(sql)
     return modify(sql, params, result, tables) if tables
-    pure = sql.gsub(/\s+/, ' ').strip
+    pure = sql.gsub(/"(?:[^"]|"")*"|\s+/) { |part| part.start_with?('"') ? part : ' ' }.strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
@@ -222,7 +215,7 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result, tables = pure.scan(ALTS_RE).flatten)
+  def modify(pure, params, result, tables = DropTables.writes(pure))
     tables = related(tables)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
@@ -257,7 +250,7 @@ class Pgtk::Stash
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
-      tables = pure.scan(READS_RE).flatten
+      tables = DropTables.reads(pure)
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
@@ -391,7 +384,7 @@ class Pgtk::Stash
   end
 
   def replenish(query)
-    tables = query.scan(READS_RE).flatten
+    tables = DropTables.reads(query)
     tables.uniq!
     pinned = nil
     snapshot =

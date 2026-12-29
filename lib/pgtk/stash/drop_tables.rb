@@ -11,7 +11,25 @@ class Pgtk::Stash; end
 # Identify every relation named by a PostgreSQL DROP TABLE statement.
 module Pgtk::Stash::DropTables
   IDENT = /"(?:[^"]|"")+"|[[:alpha:]_][[:alnum:]_$]*/
-  private_constant :IDENT
+  TARGET = /(?:#{IDENT}\s*\.\s*){0,2}(#{IDENT})(?![[:alnum:]_$]|\s*\.)/i
+  READS = /(?<=^|\s)(?:FROM|JOIN)\s+#{TARGET}(?!\()/i
+  WRITES = /
+    (?<=^|\s)(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|ALTER\s+TABLE|DROP\s+TABLE)
+    \s+(?:ONLY\s+)?#{TARGET}
+  /ix
+  private_constant :IDENT, :TARGET, :READS, :WRITES
+
+  def self.writes(sql)
+    sql.scan(WRITES).map { |(name)| key(name) }
+  end
+
+  def self.reads(sql)
+    sql.scan(READS).map { |(name)| key(name) }
+  end
+
+  def self.key(name)
+    name.start_with?('"') ? name[1...-1].gsub('""', '"') : name.downcase
+  end
 
   # Get cache table names, omitting each optional database and schema qualifier.
   # @param [String] sql Original PostgreSQL statement
@@ -24,9 +42,10 @@ module Pgtk::Stash::DropTables
     space(scanner)
     return unless scanner.skip(/TABLE\b/i)
     space(scanner)
-    if scanner.skip(/IF\b/i)
+    first = scanner.pos
+    if scanner.skip(/IF(?![[:alnum:]_$])/i)
       space(scanner)
-      return unless scanner.skip(/EXISTS\b/i)
+      scanner.pos = first unless scanner.skip(/EXISTS(?![[:alnum:]_$])/i)
     end
     names = []
     loop do
@@ -41,7 +60,7 @@ module Pgtk::Stash::DropTables
         space(scanner)
       end
       break unless name
-      names << (name.start_with?('"') ? name[1...-1].gsub('""', '"') : name.downcase)
+      names << key(name)
       break unless scanner.skip(/,/)
     end
     names
@@ -60,5 +79,5 @@ module Pgtk::Stash::DropTables
       end
     end
   end
-  private_class_method :space
+  private_class_method :space, :key
 end

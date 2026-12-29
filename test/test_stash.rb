@@ -344,6 +344,7 @@ class TestStash < Pgtk::Test
       pool.exec('CREATE TABLE "old, reports" (n int)')
       stash = Pgtk::Stash.new(pool)
       reads = %w[obsolete_a obsolete_b].map { |table| "SELECT count(*) FROM #{table}" }
+      reads << 'SELECT count(*) FROM book CROSS JOIN "old, reports"'
       reads.each { |query| stash.exec(query) }
       stash.exec('SELECT count(*) FROM book').then do |fresh|
         stash.exec(
@@ -353,6 +354,48 @@ class TestStash < Pgtk::Test
         reads.each { |query| assert_raises(PG::UndefinedTable) { stash.exec(query) } }
         assert_same(fresh, stash.exec('SELECT count(*) FROM book'))
       end
+    end
+  end
+
+  def test_tracks_markers_next_to_a_target
+    fake_pool do |pool|
+      ['book/* audit */', 'book*'].each do |target|
+        pool.exec('DELETE FROM book')
+        pool.exec("INSERT INTO book (title) VALUES ('before')")
+        stash = Pgtk::Stash.new(pool)
+        query = 'SELECT title FROM book'
+        assert_equal('before', stash.exec(query).first.fetch('title'))
+        stash.exec("UPDATE #{target} SET title = 'after'")
+        assert_equal('after', stash.exec(query).first.fetch('title'))
+      end
+    end
+  end
+
+  def test_updates_quoted_and_qualified_tables
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE "old, reports" AS SELECT title FROM book')
+      ['"old, reports"', 'public.book'].each do |table|
+        pool.exec("INSERT INTO #{table} (title) VALUES ('before')")
+        stash = Pgtk::Stash.new(pool)
+        query = "SELECT title FROM #{table}"
+        before = stash.exec(query)
+        assert_equal('before', before.first.fetch('title'))
+        assert_same(before, stash.exec(query))
+        stash.exec("UPDATE #{table} SET title = 'after'")
+        assert_equal('after', stash.exec(query).first.fetch('title'))
+      end
+    end
+  end
+
+  def test_drops_a_table_named_if
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE if (n int)')
+      pool.exec('CREATE TABLE obsolete_b (n int)')
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT count(*) FROM obsolete_b'
+      assert_equal('0', stash.exec(query).first.fetch('count'))
+      stash.exec('DROP TABLE if, obsolete_b')
+      assert_raises(PG::UndefinedTable) { stash.exec(query) }
     end
   end
 
