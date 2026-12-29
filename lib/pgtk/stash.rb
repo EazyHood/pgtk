@@ -123,9 +123,9 @@ class Pgtk::Stash
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
     sql = query.is_a?(Array) ? query.join(' ') : query
-    pure = sql.gsub(/\s+/, ' ').strip
-    if SessionSettings.match?(sql)
-      tables = pure.scan(SETTING_TARGET_RE).map { |(name)| name.downcase }
+    pure = SessionSettings.normalized(sql)
+    if (code = SessionSettings.executable(sql))
+      tables = code.scan(SETTING_TARGET_RE).map { |(name)| name.downcase }
       return @pool.exec(sql, params, result) if tables.empty?
       return modify(sql, params, result, tables)
     end

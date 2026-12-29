@@ -83,6 +83,49 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_executes_settings_in_a_batch
+    fake_pool do |pool|
+      pool.exec('CREATE TEMP TABLE preferences (value TEXT)')
+      stash = Pgtk::Stash.new(pool)
+      batch = "SELECT 1; set application_name = 'worker'; SELECT value FROM preferences"
+      stash.exec(batch)
+      pool.exec("SET application_name = 'other'")
+      stash.exec(batch)
+      assert_equal('worker', pool.exec('SHOW application_name').first.fetch('application_name'))
+    end
+  end
+
+  def test_tracks_settings_in_a_commented_update
+    fake_pool do |pool|
+      pool.exec('CREATE TEMP TABLE preferences (value TEXT)')
+      pool.exec("INSERT INTO preferences VALUES ('old')")
+      pool.exec("SET application_name = 'new'")
+      stash = Pgtk::Stash.new(pool)
+      read = 'SELECT value FROM preferences'
+      assert_equal('old', stash.exec(read).first.fetch('value'))
+      stash.exec("UPDATE /* audit */ preferences SET value = current_setting('application_name')")
+      assert_equal('new', stash.exec(read).first.fetch('value'))
+    end
+  end
+
+  def test_caches_dollar_quoted_setting_names
+    fake_pool do |pool|
+      pool.exec('CREATE TEMP TABLE preferences (value TEXT)')
+      pool.exec("INSERT INTO preferences VALUES ('same')")
+      stash = Pgtk::Stash.new(pool)
+      read = 'SELECT $$set_config($$ AS label, value FROM preferences'
+      assert_same(stash.exec(read), stash.exec(read))
+      spaced = 'SELECT $$ set_config($$ AS label, value FROM preferences'
+      assert_same(stash.exec(spaced), stash.exec(spaced))
+      assert_equal(' set_config(', stash.exec(spaced).first.fetch('label'))
+      wider = 'SELECT $$  set_config($$ AS label, value FROM preferences'
+      assert_equal('  set_config(', stash.exec(wider).first.fetch('label'))
+      assert_same(stash.exec(wider), stash.exec(wider))
+      batch = 'SELECT $tag$; set application_name = $tag$ AS label, value FROM preferences'
+      assert_same(stash.exec(batch), stash.exec(batch))
+    end
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(
