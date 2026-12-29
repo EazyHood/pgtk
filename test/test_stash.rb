@@ -57,7 +57,7 @@ class TestStash < Pgtk::Test
 
   def test_executes_session_setting_functions
     fake_pool do |pool|
-      pool.exec('CREATE TEMP TABLE settings_test (value TEXT)')
+      pool.exec('CREATE TABLE settings_test (value TEXT)')
       pool.exec("INSERT INTO settings_test VALUES ('old')")
       stash = Pgtk::Stash.new(pool)
       read = 'SELECT pg_catalog."current_setting"($1) AS value FROM settings_test'
@@ -85,7 +85,7 @@ class TestStash < Pgtk::Test
 
   def test_executes_settings_in_a_batch
     fake_pool do |pool|
-      pool.exec('CREATE TEMP TABLE preferences (value TEXT)')
+      pool.exec('CREATE TABLE preferences (value TEXT)')
       stash = Pgtk::Stash.new(pool)
       batch = "SELECT 1; set application_name = 'worker'; SELECT value FROM preferences"
       stash.exec(batch)
@@ -97,7 +97,7 @@ class TestStash < Pgtk::Test
 
   def test_tracks_settings_in_a_commented_update
     fake_pool do |pool|
-      pool.exec('CREATE TEMP TABLE preferences (value TEXT)')
+      pool.exec('CREATE TABLE preferences (value TEXT)')
       pool.exec("INSERT INTO preferences VALUES ('old')")
       pool.exec("SET application_name = 'new'")
       stash = Pgtk::Stash.new(pool)
@@ -110,7 +110,7 @@ class TestStash < Pgtk::Test
 
   def test_caches_dollar_quoted_setting_names
     fake_pool do |pool|
-      pool.exec('CREATE TEMP TABLE preferences (value TEXT)')
+      pool.exec('CREATE TABLE preferences (value TEXT)')
       pool.exec("INSERT INTO preferences VALUES ('same')")
       stash = Pgtk::Stash.new(pool)
       read = 'SELECT $$set_config($$ AS label, value FROM preferences'
