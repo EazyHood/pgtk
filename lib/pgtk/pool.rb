@@ -231,9 +231,21 @@ class Pgtk::Pool
         raise(e)
       end
     ensure
-      conn.instance_variable_set(:@pgtk_last_used, Time.now) if @idle && !conn.finished?
-      @pool.push(conn)
+      begin
+        rollback(conn)
+        conn.instance_variable_set(:@pgtk_last_used, Time.now) if @idle && !conn.finished?
+      ensure
+        @pool.push(conn)
+      end
     end
+  end
+
+  def rollback(conn)
+    return if conn.finished?
+    return unless [PG::Constants::PQTRANS_INTRANS, PG::Constants::PQTRANS_INERROR].include?(conn.transaction_status)
+    conn.exec('ROLLBACK')
+  rescue StandardError => e
+    @log.warn("Failed to roll back pending transaction on check-in: #{e.message}")
   end
 
   def cause(conn)
