@@ -167,14 +167,48 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_invalidates_writes_from_catalog_sources
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('before')")
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      query = 'SELECT title FROM book'
+      assert_equal('before', stash.exec(query).first.fetch('title'))
+      stash.exec("UPDATE book SET title = 'after' FROM pg_tables t WHERE t.tablename = 'book'")
+      assert_equal('after', stash.exec(query).first.fetch('title'))
+    end
+  end
+
+  def test_caches_non_catalog_queries
+    fake_pool do |pool|
+      reads = []
+      stash = Pgtk::Stash.new(HookedPool.new(pool, reads.method(:push)), refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      [
+        "SELECT * FROM book WHERE title = 'FROM pg_tables'",
+        'SELECT * FROM book WHERE title = $tag$JOIN pg_tables$tag$',
+        'SELECT * FROM book /* FROM pg_tables */',
+        'SELECT * FROM book -- FROM pg_tables',
+        'SELECT title, pg_label FROM book CROSS JOIN (SELECT 1 AS pg_label) labels'
+      ].each do |query|
+        2.times { stash.exec(query) }
+        assert_equal(1, reads.count(query), query)
+      end
+    end
+  end
+
   def test_catalog_reads
     fake_pool do |pool|
       reads = []
       stash = Pgtk::Stash.new(HookedPool.new(pool, reads.method(:push)), refill: nil, capping: nil, retirement: nil)
       stash.start!
       query = "SELECT tablename FROM pg_tables WHERE tablename = 'parcel'"
+      stash.exec("INSERT INTO book (title) VALUES ('one')")
+      multiple = "SELECT t.tablename FROM book b, pg_tables t WHERE t.tablename = 'parcel'"
+      assert_empty(stash.exec(multiple))
       assert_empty(stash.exec(query))
       stash.exec('CREATE TABLE parcel (id INTEGER)')
+      assert_equal([{ 'tablename' => 'parcel' }], stash.exec(multiple))
       assert_equal([{ 'tablename' => 'parcel' }], stash.exec(query))
       assert_equal(2, reads.count(query))
       columns = "SELECT column_name FROM information_schema.columns WHERE table_name = 'parcel'"

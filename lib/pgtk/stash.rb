@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash_catalog'
 require_relative 'stash_inheritance'
 
 # Database query cache implementation.
@@ -121,9 +122,12 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
+    elsif catalog?(sql)
+      @pool.exec(sql, params, result)
     else
       select(pure, params, result)
     end
@@ -251,7 +255,6 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
-    return @pool.exec(pure, params, result) if /\b(?:FROM|JOIN)\s+"?(?:pg_|information_schema"?\.)/i.match?(pure)
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
