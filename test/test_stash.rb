@@ -174,19 +174,58 @@ class TestStash < Pgtk::Test
       stash.start!
       pool.exec("INSERT INTO book (title) VALUES ('published')")
       pool.exec('CREATE TABLE shelf (id INT)')
-      query = 'SELECT title FROM book'
       other = 'SELECT * FROM shelf'
       stash.exec(other)
-      assert_equal('published', stash.exec(query).first['title'])
-      stash.exec("CREATE TEMP TABLE book AS SELECT 'draft' AS title")
-      assert_equal('draft', pool.exec(query).first['title'])
-      assert_equal('draft', stash.exec(query).first['title'])
+      first = 'SELECT title FROM book'
+      warm(stash, first, 'published')
+      assert_equal(1, reads.count(first))
+      stash.exec("CREATE TEMP /* staging */ TABLE book AS SELECT 'draft' AS title")
+      assert_equal('draft', stash.exec(first).first['title'])
+      second = 'SELECT b.title FROM book b'
+      warm(stash, second, 'draft')
+      assert_equal(1, reads.count(second))
       stash.exec('DROP TABLE book')
-      assert_equal('published', stash.exec(query).first['title'])
+      assert_equal('published', stash.exec(second).first['title'])
+      third = 'SELECT title FROM book AS permanent'
+      warm(stash, third, 'published')
+      assert_equal(1, reads.count(third))
       stash.exec('create temporary table if not exists book (title text)')
-      assert_empty(stash.exec(query))
+      assert_empty(stash.exec(third))
       stash.exec(other)
       assert_equal(1, reads.count(other))
+      pool.exec('DROP TABLE book')
+    end
+  end
+
+  def test_write_after_temp_ddl
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('before')")
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      query = 'SELECT title FROM book'
+      warm(stash, query, 'before')
+      stash.exec("CREATE TEMP TABLE other (id int); UPDATE  book SET title = 'after'")
+      assert_equal('after', stash.exec(query).first.fetch('title'))
+      pool.exec('DROP TABLE other')
+    end
+  end
+
+  def test_comments_in_temporary_ddl
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('published')")
+      [
+        "CREATE TEMP TABLE book AS SELECT 'draft' AS title",
+        "/* outer /* nested */ block */ CREATE/* type */TEMP TABLE book AS SELECT 'draft' AS title",
+        "CREATE LOCAL TEMPORARY -- here\nTABLE IF /* note */ NOT EXISTS book AS SELECT 'draft' AS title"
+      ].each do |command|
+        stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+        stash.start!
+        query = 'SELECT title FROM book'
+        assert_same(stash.exec(query), stash.exec(query))
+        stash.exec(command)
+        assert_equal('draft', stash.exec(query).first.fetch('title'))
+        pool.exec('DROP TABLE book')
+      end
     end
   end
 
@@ -658,6 +697,12 @@ class TestStash < Pgtk::Test
   end
 
   private
+
+  def warm(stash, query, title)
+    cached = stash.exec(query)
+    assert_equal(title, cached.first.fetch('title'))
+    assert_same(cached, stash.exec(query))
+  end
 
   def hammer(stash, count, writers, readers, seconds)
     stop = Concurrent::AtomicBoolean.new(false)

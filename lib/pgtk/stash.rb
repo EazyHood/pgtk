@@ -9,6 +9,7 @@ require 'loog'
 require 'tago'
 require_relative '../pgtk'
 require_relative 'stash_inheritance'
+require_relative 'stash_temp'
 
 # Database query cache implementation.
 #
@@ -40,9 +41,7 @@ class Pgtk::Stash
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
 
-  TEMP_RE = /\ACREATE (?:LOCAL |GLOBAL )?TEMP(?:ORARY)? TABLE (?:IF NOT EXISTS )?(#{IDENT})\b/i
-
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :TEMP_RE
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE
 
   # Initialize a new Stash with query caching.
   #
@@ -123,8 +122,11 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
-    if MODS_RE.match?(pure) || TEMP_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    target = temporary(sql)
+    return modify(sql, params, result, target) if target
+    pure = sql.gsub(/\s+/, ' ').strip
+    if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
       select(pure, params, result)
@@ -221,9 +223,8 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
-    targets = pure.scan(ALTS_RE).flatten
-    temporary = pure[TEMP_RE, 1]
+  def modify(pure, params, result, temporary = nil)
+    targets = pure.gsub(/\s+/, ' ').scan(ALTS_RE).flatten
     targets << temporary.downcase if temporary
     tables = related(targets)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
